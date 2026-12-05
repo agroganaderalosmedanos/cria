@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_304';
+const APP_VERSION = 'index_consolidado_4_6_155_306';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -2475,7 +2475,8 @@ function buildIndicesReproduccion() {
   } else {
     h += `<div class="tw"><table class="dt"><thead><tr>
       <th>Rodeo</th><th>Campo</th>
-      <th class="tc">Preñez</th><th class="tc">Preñadas (base)</th><th class="tc">Paridas</th><th class="tc">Abortos</th><th class="tc">Parición</th><th class="tc">Destete / preñada</th><th class="tc">Destete / entorada</th>
+      <th class="tc">Inseminadas (IATF)</th><th class="tc">Tactadas IATF</th><th class="tc">Preñadas IATF</th><th class="tc">Preñez IATF</th>
+      <th class="tc">Preñez final</th><th class="tc">Preñadas (base)</th><th class="tc">Paridas</th><th class="tc">Abortos</th><th class="tc">Parición</th><th class="tc">Destete / preñada</th><th class="tc">Destete / entorada</th>
       <th class="tc">Nacidos vivos</th><th class="tc">Destetados</th>
     </tr></thead><tbody>`;
     rodeosVisibles.forEach(r => {
@@ -2483,6 +2484,10 @@ function buildIndicesReproduccion() {
       h += `<tr>
         <td><strong>${r.rodeo.nombre}</strong></td>
         <td>${campoNombre(r.rodeo.campo_id)}</td>
+        <td class="tc">${fn(k.servicio.modo_servicios ? (k.servicio.inseminadas || 0) : (k.servicio.total_tacteadas_iatf || 0))}</td>
+        <td class="tc">${fn(k.servicio.total_tacteadas_iatf || 0)}</td>
+        <td class="tc" style="color:var(--green-text)"><strong>${fn(k.servicio.prenadas_iatf || 0)}</strong></td>
+        <td class="tc">${k.servicio.total_tacteadas_iatf ? pct(k.servicio.indice_prenez_iatf) : '—'}</td>
         <td class="tc">${pct(k.servicio.indice_prenez)}</td>
         <td class="tc">${fn(k.paricion.base != null ? k.paricion.base : k.servicio.total_prenadas)}</td>
         <td class="tc">${fn(k.paricion.vacas_paridas || 0)}</td>
@@ -2497,6 +2502,10 @@ function buildIndicesReproduccion() {
     // v255: la tabla suma sola: fila de rodeos ocultos (sin animales hoy) + TOTAL
     const _filaK = (nombre, campoTxt, k, estilo) => `<tr style="${estilo}">
         <td><strong>${nombre}</strong></td><td>${campoTxt}</td>
+        <td class="tc">${fn(k.servicio.modo_servicios ? (k.servicio.inseminadas || 0) : (k.servicio.total_tacteadas_iatf || 0))}</td>
+        <td class="tc">${fn(k.servicio.total_tacteadas_iatf || 0)}</td>
+        <td class="tc" style="color:var(--green-text)"><strong>${fn(k.servicio.prenadas_iatf || 0)}</strong></td>
+        <td class="tc">${k.servicio.total_tacteadas_iatf ? pct(k.servicio.indice_prenez_iatf) : '—'}</td>
         <td class="tc">${pct(k.servicio.indice_prenez)}</td>
         <td class="tc">${fn(k.paricion.base != null ? k.paricion.base : k.servicio.total_prenadas)}</td>
         <td class="tc">${fn(k.paricion.vacas_paridas || 0)}</td>
@@ -4231,6 +4240,8 @@ function buildDashboard() {
         totEICab += cant; totEIVal += valConv;
         h += `<tr><td><strong>${r.nombre}</strong></td><td class="tc">${fn(cant)}</td><td class="tr">${pesoP?fn(pesoP)+' kg':'—'}</td><td class="tr" style="font-size:11px;color:${metodo.startsWith('⚠')?'var(--gold-text,#a67c00)':'var(--text3)'}">${metodo}</td><td class="tr">${fnMoneda_(unit,_criaMoneda)}</td><td class="tr">${fnMoneda_(valConv,_criaMoneda)}</td></tr>`;
       });
+      // v304 -- si es la única tabla, el TOTAL EI va adentro, alineado (como el EF)
+      if (!saldosIniciales.length) h += `<tr style="background:var(--bg2);font-weight:800"><td class="tr">TOTAL EI</td><td class="tc">${fn(totEICab)} cab.</td><td colspan="3"></td><td class="tr" style="color:var(--clay-text);font-size:15px">${fnMoneda_(totEIVal,_criaMoneda)}</td></tr>`;
       h += `</tbody></table></div>`;
     }
     if (saldosIniciales.length) {
@@ -4259,12 +4270,13 @@ function buildDashboard() {
           <td class="tr"><strong>${total ? fnMoneda_(totalConv,_criaMoneda) : '—'}</strong></td>
         </tr>`;
       });
+      if (!rodeosConEIHeredada.length) h += `<tr style="background:var(--bg2);font-weight:800"><td colspan="2" class="tr">TOTAL EI</td><td class="tc">${fn(totEICab)} cab.</td><td></td>${_criaMoneda==='USD'?'<td></td>':''}<td class="tr" style="color:var(--clay-text);font-size:15px">${fnMoneda_(totEIVal,_criaMoneda)}</td></tr>`;
       h += `</tbody></table></div>`;
     }
-    // Total combinado — heredado + propios de esta campaña, con cabezas Y $
+    // Total combinado (solo cuando hay las dos tablas) — heredado + propios de esta campaña, con cabezas Y $
     // (antes esta tabla solo mostraba el total en $, sin cabezas).
-    h += `<div class="tw"><table class="dt"><tbody><tr style="background:var(--bg2);font-weight:800">
-      <td class="tr">TOTAL EI</td>
+    if (rodeosConEIHeredada.length && saldosIniciales.length) h += `<div class="tw"><table class="dt"><tbody><tr style="background:var(--bg2);font-weight:800">
+      <td class="tr">TOTAL EI (heredado + saldos iniciales)</td>
       <td class="tc">${fn(totEICab)} cab.</td>
       <td class="tr" style="color:var(--clay-text);font-size:15px">${fnMoneda_(totEIVal,_criaMoneda)}</td>
     </tr></tbody></table></div>`;
