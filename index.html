@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_303';
+const APP_VERSION = 'index_consolidado_4_6_155_304';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -4407,13 +4407,13 @@ function buildDashboard() {
   if (ventasCria.length) {
     h += `<details class="panel dash-det" ${dashDetAttrs_('ventas')}>
       <summary class="panel-title"><span><span class="dd-flecha">▸</span>💰 Ventas · ${fn(ventasCria.length)} ventas · ${fnMoneda_(totalVentas,_criaMoneda)}</span></summary>
-      <div style="font-size:12px;margin:2px 0 8px"><a href="javascript:void(0)" onclick="goto('ventas')">Corregir en Ventas ↗</a></div>
+      <div style="font-size:12px;margin:2px 0 8px">✎ en cada venta para corregirla acá, o <a href="javascript:void(0)" onclick="goto('ventas')">ir a Ventas ↗</a></div>
       <div style="font-size:12px;font-weight:700;color:var(--text2);margin:4px 0">Resumen por categoría</div>${resumenVentasCatCria_}
       <div style="font-size:12px;font-weight:700;color:var(--text2);margin:12px 0 4px">Venta por venta</div>
       <div class="tw"><table class="dt"><thead><tr>
         <th>Fecha</th><th>Rodeo</th><th class="tc">Cab.</th>
         <th class="tr">Kg campo</th><th class="tr">Precio pactado</th>
-        <th class="tr">Importe liq.</th><th class="tr">Precio ($/cab.)</th><th class="tr">Total</th>
+        <th class="tr">Importe liq.</th><th class="tr">Precio ($/cab.)</th><th class="tr">Total</th><th></th>
       </tr></thead><tbody>`;
     let totVentas = 0;
     ventasCria.slice().sort((a,b)=>String(a.fecha_salida||'').localeCompare(String(b.fecha_salida||''))).forEach(v => {
@@ -4437,11 +4437,12 @@ function buildDashboard() {
         <td class="tr">${imLiq?fnMoneda_(imLiqConv,_criaMoneda):'<span style="color:var(--gold-text);font-size:11px">pendiente</span>'}</td>
         <td class="tr">${precioCab?fnMoneda_(precioCab,_criaMoneda):'—'}</td>
         <td class="tr"><strong>${total?fnMoneda_(totalConv,_criaMoneda):'—'}</strong></td>
+        <td class="tc"><button class="btn btn-ghost btn-sm" title="Editar esta venta" onclick="openEditModal('ventas','venta_id','${v.venta_id}')">✎</button></td>
       </tr>`;
     });
     h += `<tr style="background:var(--bg2);font-weight:800">
       <td colspan="6" class="tr">TOTAL ventas</td><td class="tr"></td>
-      <td class="tr" style="color:var(--green-text);font-size:15px">${fnMoneda_(totVentas,_criaMoneda)}</td>
+      <td class="tr" style="color:var(--green-text);font-size:15px">${fnMoneda_(totVentas,_criaMoneda)}</td><td></td>
     </tr>`;
     h += '</tbody></table></div></details>';
   }
