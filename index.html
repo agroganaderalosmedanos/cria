@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_311';
+const APP_VERSION = 'index_consolidado_4_6_155_312';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -3139,6 +3139,41 @@ function esPorCabezaSegunActividad_(cat, rodeo) {
   if (cat === 'vaquillona' && normAct_(rodeo.actividad) === 'cria') return true;
   return false;
 }
+// v312 -- RECRÍA: animales que entraron hace poco y no se pesaron después
+// (Crist, 05/12/2026). Si un rodeo de Recría recibió hacienda de OTRA actividad
+// (destete o cesión desde Cría) dentro de los 31 días anteriores a la fecha de
+// valorización, y no tiene pesada propia desde esa entrada, vale lo mismo que
+// costó al entrar (precio de esa cesión) y no el precio del mes de su categoría.
+// Ej.: Novillitos 2026 y Vaquillonas 2026, destetados el 22/04/2026, al cierre
+// del 30/04/2026. Si las entradas no tienen precio, sigue el criterio de siempre.
+function precioIngresoRecienteRecria_(rodeo, fecha) {
+  if (!rodeo || normAct_(rodeo.actividad) !== 'recria' || !fecha) return null;
+  const f = new Date(String(fecha).slice(0, 10) + 'T00:00:00');
+  if (isNaN(f)) return null;
+  const desde = new Date(f.getTime() - 31 * 86400000).toISOString().slice(0, 10);
+  const hasta = String(fecha).slice(0, 10);
+  const rodeos = (S.catalogs && S.catalogs.rodeos) || [];
+  const rid = String(rodeo.rodeo_id);
+  const entradas = (S.cache.movimientos || []).filter(m =>
+    (m.tipo === 'Traslado en bloque' || m.tipo === 'Traslado individual') &&
+    String(m.rodeo_destino_id) === rid && (m.fecha || '') > desde && (m.fecha || '') <= hasta &&
+    (() => { const o = rodeos.find(r => String(r.rodeo_id) === String(m.rodeo_origen_id)); return o && normAct_(o.actividad) !== 'recria'; })()
+  );
+  if (!entradas.length) return null;
+  const primera = entradas.map(m => m.fecha).sort()[0];
+  const pesadaDespues = (S.cache.pesadas || []).some(pz => String(pz.rodeo_id) === rid && (pz.fecha || '') >= primera && (pz.fecha || '') <= hasta);
+  if (pesadaDespues) return null;
+  let val = 0, cab = 0;
+  entradas.forEach(m => {
+    const cant = Number(m.cantidad) || 0;
+    const pc = Number(m.precio_cabeza) || 0, pk = Number(m.precio_kg) || 0;
+    const peso = Number(m.peso_prom_kg) || ultimaPesadaACorte_(m.rodeo_origen_id, m.fecha);
+    const tot = pc > 0 ? cant * pc : (pk > 0 && peso > 0 ? cant * peso * pk : 0);
+    if (tot > 0) { val += tot; cab += cant; }
+  });
+  if (!cab) return null;
+  return { unit: val / cab, fecha: entradas.map(m => m.fecha).sort().slice(-1)[0] };
+}
 function valorizarRodeoAFecha_(rodeo, stock, fecha) {
   const cant = Number(stock) || 0;
   if (!cant) return 0;
@@ -3151,6 +3186,8 @@ function valorizarRodeoAFecha_(rodeo, stock, fecha) {
       : (p.vaca||0);
     return cant * precio;
   }
+  const ingRec312 = precioIngresoRecienteRecria_(rodeo, fecha); // v312
+  if (ingRec312) return cant * ingRec312.unit;
   let pesoP = ultimaPesadaACorte_(rodeo.rodeo_id, fecha);
   if (!pesoP) pesoP = pesoIngresoRodeoAFecha_(rodeo.rodeo_id, fecha).peso;
   const precioPorKg = cat === 'ternero' ? (p.ternero||0) : cat === 'ternera' ? (p.ternera||0)
@@ -3195,6 +3232,8 @@ function metodoValorizacionAFecha_(rodeo, fecha) {
   const p = preciosValGet_(fecha);
   const cat = (rodeo.categoria || '').toLowerCase().trim();
   if (esPorCabezaSegunActividad_(cat, rodeo)) return 'por cabeza';
+  const ingRec312 = precioIngresoRecienteRecria_(rodeo, fecha); // v312
+  if (ingRec312) return 'precio de ingreso (' + fd(ingRec312.fecha) + ', sin pesada posterior)';
   const kgPropio = ultimaPesadaACorte_(rodeo.rodeo_id, fecha);
   const precioPorKg = cat === 'ternero' ? p.ternero : cat === 'ternera' ? p.ternera
     : cat === 'vaquillona' ? p.vaquillona : cat === 'vaquillona venta' ? p.vaquillona_venta
