@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_309';
+const APP_VERSION = 'index_consolidado_4_6_155_311';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -473,6 +473,12 @@ function dashDetAttrs_(k) {
   return `id="det-${k}" ${ab ? 'open' : ''} ontoggle="(S._dashDetAb=S._dashDetAb||{})['${k}']=this.open"`;
 }
 // v301 -- abre la pantalla de Alimentación / Veterinaria (pestaña Costos) en la actividad indicada
+// v310 -- desde el Dashboard de Recría: abre su pestaña Costos (Alimentación / Veterinaria)
+function rcIrCostos310_(tipo) {
+  S._ciTipo = tipo || 'Alimentación';
+  S._ciAbiertos = {};
+  goto('recria_dashboard_costos');
+}
 function dashIrCostos_(tipo, act) {
   S._ciTipo = tipo || 'Alimentación';
   S._ciAct = act || 'cria';
@@ -4532,8 +4538,12 @@ function ciDatos_(p) {
     if (esActiva && (c.fecha || '') > corte) return;
     if (campanaEfectiva_(c.fecha, c.campana_id) !== String(campSelec)) return;
     const r = rodeosPorId[String(c.rodeo_id)];
-    if (!r || ciActDeRodeo_(r) !== act) return;
-    if (campoSel && String(r.campo_id) !== String(campoSel)) return;
+    if (!r) return;
+    if (p.rodeosSet) { if (!p.rodeosSet.has(String(c.rodeo_id))) return; } // v310 -- mismos rodeos que el Dashboard que la abre
+    else {
+      if (ciActDeRodeo_(r) !== act) return;
+      if (campoSel && String(r.campo_id) !== String(campoSel)) return;
+    }
     const prod = prodPorId[String(c.producto_id)] || {};
     const esVet = ciEsVet_(prod);
     if ((tipo === 'Veterinaria') !== esVet) return;
@@ -4619,7 +4629,7 @@ window.evReabrirParicion302_ = async function(a) {
 function buildCostosInsumos301_(p) {
   const moneda = p.moneda;
   const tipo = S._ciTipo || 'Alimentación';
-  const act = S._ciAct || 'cria';
+  const act = p.actFija || S._ciAct || 'cria'; // v310 -- desde Recría la actividad es fija
   const ver = S._ciVer || 'producto';
   const ab = S._ciAbiertos || (S._ciAbiertos = {});
   const filas = ciDatos_(Object.assign({}, p, { tipo, act }));
@@ -4633,15 +4643,15 @@ function buildCostosInsumos301_(p) {
       <div style="display:flex;gap:6px">
         ${['Alimentación', 'Veterinaria'].map(t => `<button class="radio-pill${tipo === t ? ' selected' : ''}" onclick="S._ciTipo='${t}';S._ciAbiertos={};render()">${t === 'Alimentación' ? '🌿' : '💉'} ${t}</button>`).join('')}
       </div>
-      <div style="display:flex;align-items:center;gap:6px;margin-left:12px">
+      ${p.actFija ? `<div style="font-size:13px;font-weight:600;margin-left:12px">Actividad: ${nomAct}</div>` : `<div style="display:flex;align-items:center;gap:6px;margin-left:12px">
         <label style="font-size:13px;font-weight:600">Actividad:</label>
         <select style="font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)" onchange="S._ciAct=this.value;S._ciAbiertos={};render()">
           ${[['cria', 'Cría'], ['recria', 'Recría'], ['engorde', 'Terminación']].map(([k, l]) => `<option value="${k}" ${k === act ? 'selected' : ''}>${l}</option>`).join('')}
         </select>
-      </div>
+      </div>`}
       <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="exportarCostosInsumos301_()">📥 Excel</button>
     </div>
-    ${act !== 'cria' ? `<div style="font-size:11px;color:var(--text3);margin-top:6px">Recría y Terminación: el total puede diferir del dashboard de esa actividad hasta que los revisemos (ese dashboard tiene su propio criterio de rodeos por campaña).</div>` : ''}
+    ${act !== 'cria' && !p.actFija ? `<div style="font-size:11px;color:var(--text3);margin-top:6px">Recría y Terminación: el total puede diferir del dashboard de esa actividad hasta que los revisemos (ese dashboard tiene su propio criterio de rodeos por campaña).</div>` : ''}
   </div>`;
   // Totales por tipo
   const porTipo = {};
@@ -9800,7 +9810,7 @@ function buildRecriaDashboard() {
     const costoARS = (Number(c.cantidad)||0)*egPrecioVigenteProducto_(c.producto_id, c.fecha);
     const costo = convertirAMoneda_(costoARS, c.fecha, moneda);
     const fila = { fecha: c.fecha, prod: prod?.nombre||'—', rodeo: rodeoNombre(c.rodeo_id), cant: Number(c.cantidad)||0, costo };
-    if (prod&&prod.categoria==='Veterinaria') { egVetCampanaRec += costo; detalleVetCampanaRec.push(fila); }
+    if (ciEsVet_(prod)) { egVetCampanaRec += costo; detalleVetCampanaRec.push(fila); } // v310 -- mismo criterio que la pantalla de Costos
     else { egAlimCampanaRec += costo; detalleAlimCampanaRec.push(fila); }
   });
 
@@ -9825,37 +9835,136 @@ function buildRecriaDashboard() {
   // ahí va solo el detalle línea por línea. Nada de lo calculado más arriba
   // se recalcula acá (S._resultRecria ya quedó asignado antes), así que
   // saltear este bloque en Costos no afecta ningún total.
-  if (page === 'recria_dashboard') {
+  // v310 -- Costos de Recría = pantalla de Alimentación y Veterinaria (la misma de Cría),
+  // con la campaña, el campo y la fecha de corte de este Dashboard y los mismos rodeos.
+  if (page === 'recria_dashboard_costos') {
+    return h + buildCostosInsumos301_({ campSelec: campSelecCampanaRec, campSelecObj: campSelecCampanaObjRec, esActiva: esCampanaActivaRecria, corte: corteRecria, campoSel: campSelec, moneda, actFija: 'recria', rodeosSet: rodeosRecCampanaSet });
+  }
+  // v310 -- Dashboard de Recría como el de Cría (Crist, 05/12/2026): cada línea de
+  // Ingresos/Egresos se toca; EF, EI, cesiones, reposición y ventas abren su detalle
+  // abajo (plegable); Alimentación y Veterinaria abren su pantalla; Sueldos y
+  // Honorarios, la pantalla Sueldos. Se sacaron el diagnóstico, la conciliación de
+  // cabezas, el KPI de sueldos y los resúmenes por producto (están en Costos).
   h += `<div style="font-size:12px;color:var(--text2);margin-bottom:8px">Campaña: <strong>${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:'—'}</strong>${esCampanaActivaRecria?' (activa — EF a la fecha de corte)':' (cerrada — EF fijo al '+fd(campSelecCampanaObjRec?.fecha_fin)+')'}</div>`;
+  // v310 -- cesiones recibidas de Cría (para el texto de la línea y el detalle de abajo)
+  const cesRecCria310 = movsCampanaRec.filter(m=>{
+    if(m.tipo!=='Traslado en bloque'&&m.tipo!=='Traslado individual') return false;
+    const or=rodeosAllMap[String(m.rodeo_origen_id)];
+    const de=rodeosAllMap[String(m.rodeo_destino_id)];
+    return or&&normAct_(or.actividad)==='cria'&&de&&normAct_(de.actividad)==='recria'&&rodeosRecCampanaSet.has(String(m.rodeo_destino_id));
+  });
+  const nEnvTerm310 = egresosCampanaRec.filter(e=>e.destino==='Engorde').length;
+  const efCab310 = efDetalleCampanaRec.reduce((s,r)=>s+r.stock,0);
+  const eiCab310 = eiHeredadoDetalleRec.reduce((s,r)=>s+r.cant,0) + propiosEIRec.reduce((s,m)=>s+(Number(m.cantidad)||0),0);
+  // v310 -- resumen de ventas por categoría (va adentro del detalle de Ventas, como Cría)
+  let resumenVentasCatRc310_ = '';
+  if (ventasCampanaRec.length) {
+    const porCatRc = {};
+    ventasCampanaRec.forEach(v => {
+      const cat = rodeosAllMap[String(v.rodeo_id)]?.categoria || 'sin categoría';
+      const total = Number(v.importe_liq) || (Number(v.precio_pactado) * (Number(v.peso_campo_kg) || Number(v.cant_animales))) || 0;
+      if (!porCatRc[cat]) porCatRc[cat] = { cant: 0, cab: 0, kg: 0, total: 0 };
+      porCatRc[cat].cant += 1; porCatRc[cat].cab += Number(v.cant_animales) || 0;
+      porCatRc[cat].kg += Number(v.peso_campo_kg) || 0; porCatRc[cat].total += convertirAMoneda_(total, v.fecha_salida, moneda);
+    });
+    const tC = Object.values(porCatRc).reduce((a, d) => ({ cant: a.cant + d.cant, cab: a.cab + d.cab, kg: a.kg + d.kg, total: a.total + d.total }), { cant: 0, cab: 0, kg: 0, total: 0 });
+    resumenVentasCatRc310_ = `<div class="tw"><table class="dt"><thead><tr><th>Categoría</th><th class="tc">Ventas</th><th class="tc">Cab.</th><th class="tr">Kg campo</th><th class="tr">Total</th></tr></thead><tbody>` +
+      Object.keys(porCatRc).sort().map(cat => { const d = porCatRc[cat]; return `<tr><td><strong>${cat.charAt(0).toUpperCase() + cat.slice(1)}</strong></td><td class="tc">${fn(d.cant)}</td><td class="tc">${fn(d.cab)}</td><td class="tr">${d.kg ? fn(d.kg) + ' kg' : '—'}</td><td class="tr"><strong>${fnMoneda_(d.total, moneda)}</strong></td></tr>`; }).join('') +
+      `<tr style="background:var(--bg2);font-weight:800"><td class="tr">TOTAL</td><td class="tc">${fn(tC.cant)}</td><td class="tc">${fn(tC.cab)}</td><td class="tr">${tC.kg ? fn(tC.kg) + ' kg' : '—'}</td><td class="tr">${fnMoneda_(tC.total, moneda)}</td></tr>` +
+      `</tbody></table></div>`;
+  }
   h += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px">
-
     <!-- INGRESOS -->
     <div class="panel" style="margin-bottom:0">
-      <div class="panel-title" style="color:var(--green-text)">📈 Ingresos</div>
-      <table class="dt" style="margin-bottom:12px"><tbody>
-        <tr><td>💵 Ventas directas</td><td class="tr"><strong>${fnMoneda_(ingVentasCampanaRec,moneda)}</strong></td></tr>
-        <tr><td>➡ Cesión a Terminación</td><td class="tr"><strong>${fnMoneda_(ingCesionEngCampanaRec,moneda)}</strong></td></tr>
-        <tr><td>🐮 Reposición a Cría</td><td class="tr"><strong>${ingReposicionACriaCampanaRec>0?fnMoneda_(ingReposicionACriaCampanaRec,moneda):'—'}</strong></td></tr>
-        <tr><td>📦 Existencia Final (EF)</td><td class="tr"><strong>${fnMoneda_(stockValRecriaCampana,moneda)}</strong></td></tr>
-        <tr style="background:var(--green-bg);font-weight:700"><td><strong>Total ingresos</strong></td><td class="tr" style="color:var(--green);font-size:20px"><strong>${fnMoneda_(totalIngresosCampanaRec,moneda)}</strong></td></tr>
-      </tbody></table>
+      <div class="panel-title" style="color:var(--green-text)">📈 Ingresos — Campaña ${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:''}${campSelec?' · '+campoNombre(campSelec):''}</div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('rc-ventas')" title="Ver el detalle">
+          <div>
+            <div style="font-weight:600">💵 Ventas directas</div>
+            <div style="font-size:11px;color:var(--text3)">${ventasCampanaRec.length} venta${ventasCampanaRec.length===1?'':'s'} · ver detalle ▾</div>
+          </div>
+          <div style="font-size:18px;font-weight:700;color:var(--green)">${fnMoneda_(ingVentasCampanaRec,moneda)}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('rc-cesenv')" title="Ver el detalle">
+          <div>
+            <div style="font-weight:600">➡ Cesión a Terminación</div>
+            <div style="font-size:11px;color:var(--text3)">${nEnvTerm310} egreso${nEnvTerm310===1?'':'s'} a Terminación · ver detalle ▾</div>
+          </div>
+          <div style="font-size:18px;font-weight:700;color:var(--green)">${fnMoneda_(ingCesionEngCampanaRec,moneda)}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('rc-repos')" title="Ver el detalle">
+          <div>
+            <div style="font-weight:600">🐮 Reposición a Cría</div>
+            <div style="font-size:11px;color:var(--text3)">${reposicionACriaCampanaRec.length} traslado${reposicionACriaCampanaRec.length===1?'':'s'} a rodeos de Cría · ver detalle ▾</div>
+          </div>
+          <div style="font-size:18px;font-weight:700;color:var(--green)">${ingReposicionACriaCampanaRec>0?fnMoneda_(ingReposicionACriaCampanaRec,moneda):'—'}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;" class="dash-linea" onclick="dashAbrirDetalle_('rc-ef')" title="Ver el detalle">
+          <div>
+            <div style="font-weight:600">📦 Existencia Final (EF)</div>
+            <div style="font-size:11px;color:var(--text3)">${efDetalleCampanaRec.length} rodeos · ${fn(efCab310)} cab. · ver detalle ▾</div>
+          </div>
+          <div style="font-size:18px;font-weight:700;color:var(--green)">${fnMoneda_(stockValRecriaCampana,moneda)}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:var(--green-bg);border-radius:8px;margin-top:4px">
+          <div style="font-weight:700;font-size:14px">TOTAL INGRESOS</div>
+          <div style="font-size:28px;font-weight:800;color:var(--green)">${fnMoneda_(totalIngresosCampanaRec,moneda)}</div>
+        </div>
+      </div>
     </div>
-
     <!-- EGRESOS -->
     <div class="panel" style="margin-bottom:0">
-      <div class="panel-title" style="color:var(--red)">📉 Egresos</div>
-      <table class="dt" style="margin-bottom:12px"><tbody>
-        <tr><td>📦 Existencia Inicial (EI)</td><td class="tr"><strong>${fnMoneda_(totalEICampanaRec,moneda)}</strong></td></tr>
-        <tr><td>⬅ Cesión desde Cría</td><td class="tr"><strong>${fnMoneda_(egCesionCriaCampanaRec,moneda)}</strong></td></tr>
-        <tr><td>🌿 Alimentación</td><td class="tr"><strong>${fnMoneda_(egAlimCampanaRec,moneda)}</strong></td></tr>
-        <tr><td>💉 Veterinaria</td><td class="tr"><strong>${fnMoneda_(egVetCampanaRec,moneda)}</strong></td></tr>
-        <tr><td>👷 Sueldos</td><td class="tr"><strong>${fnMoneda_(egSueldosCampanaRec,moneda)}</strong></td></tr>
-        <tr><td>🩺 Honorarios veterinarios</td><td class="tr"><strong>${fnMoneda_(egSueldosCampanaRec_hv,moneda)}</strong></td></tr>
-        <tr style="background:rgba(220,50,50,0.08);font-weight:700"><td><strong>Total egresos</strong></td><td class="tr" style="color:var(--red);font-size:20px"><strong>${fnMoneda_(totalEgresosCampanaRec,moneda)}</strong></td></tr>
-      </tbody></table>
+      <div class="panel-title" style="color:var(--clay-text)">📉 Egresos — Campaña ${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:''}${campSelec?' · '+campoNombre(campSelec):''}</div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('rc-ei')" title="Ver el detalle">
+          <div>
+            <div style="font-weight:600">📦 Existencia Inicial (EI)</div>
+            <div style="font-size:11px;color:var(--text3)">${fn(eiCab310)} cab. · ver detalle ▾</div>
+          </div>
+          <div style="font-size:18px;font-weight:700;color:var(--clay)">${fnMoneda_(totalEICampanaRec,moneda)}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('rc-cesrec')" title="Ver el detalle">
+          <div>
+            <div style="font-weight:600">⬅ Cesión desde Cría</div>
+            <div style="font-size:11px;color:var(--text3)">${cesRecCria310.length} traslado${cesRecCria310.length===1?'':'s'} desde Cría · ver detalle ▾</div>
+          </div>
+          <div style="font-size:18px;font-weight:700;color:var(--clay)">${fnMoneda_(egCesionCriaCampanaRec,moneda)}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="rcIrCostos310_('Alimentación')" title="Ver el detalle">
+          <div>
+            <div style="font-weight:600">🌿 Alimentación</div>
+            <div style="font-size:11px;color:var(--text3)">${detalleAlimCampanaRec.length} consumos · abrir pantalla ↗</div>
+          </div>
+          <div style="font-size:18px;font-weight:700;color:var(--clay)">${egAlimCampanaRec>0?fnMoneda_(egAlimCampanaRec,moneda):'—'}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="rcIrCostos310_('Veterinaria')" title="Ver el detalle">
+          <div>
+            <div style="font-weight:600">💉 Veterinaria</div>
+            <div style="font-size:11px;color:var(--text3)">${detalleVetCampanaRec.length} consumos · abrir pantalla ↗</div>
+          </div>
+          <div style="font-size:18px;font-weight:700;color:var(--clay)">${egVetCampanaRec>0?fnMoneda_(egVetCampanaRec,moneda):'—'}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="S._sdTab='sueldos';goto('sueldos')" title="Ver el detalle">
+          <div>
+            <div style="font-weight:600">👷 Sueldos</div>
+            <div style="font-size:11px;color:var(--text3)">sueldos de ${fdMes301_(fechaDesdeSueldosRec)} a ${fdMes301_(fechaValorEFRec)} × % Recría de cada campo · abrir Sueldos ↗</div>
+          </div>
+          <div style="font-size:18px;font-weight:700;color:var(--clay)">${fnMoneda_(egSueldosCampanaRec,moneda)}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;" class="dash-linea" onclick="S._sdTab='honorarios';goto('sueldos')" title="Ver el detalle">
+          <div>
+            <div style="font-weight:600">🩺 Honorarios veterinarios</div>
+            <div style="font-size:11px;color:var(--text3)">facturas del veterinario, parte de Recría · abrir Sueldos ↗</div>
+          </div>
+          <div style="font-size:18px;font-weight:700;color:var(--clay)">${fnMoneda_(egSueldosCampanaRec_hv,moneda)}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:var(--clay-bg);border-radius:8px;margin-top:4px">
+          <div style="font-weight:700;font-size:14px">TOTAL EGRESOS</div>
+          <div style="font-size:28px;font-weight:800;color:var(--clay)">${fnMoneda_(totalEgresosCampanaRec,moneda)}</div>
+        </div>
+      </div>
     </div>
   </div>`;
-
   // Margen
   h += `<div class="panel" style="background:${margenCampanaRec>=0?'var(--green-bg)':'rgba(220,50,50,0.08)'};border:2px solid ${margenCampanaRec>=0?'var(--green)':'var(--red)'};margin-bottom:16px">
     <div style="display:flex;justify-content:space-between;align-items:center">
@@ -9866,9 +9975,70 @@ function buildRecriaDashboard() {
     </div>
   </div>`;
 
+  // v311 -- KILOS PRODUCIDOS EN LA CAMPAÑA (Crist, 05/12/2026: "hacelo por campaña").
+  // Balance de kilos: lo que salió (ventas, cesiones a Terminación, reposición a
+  // Cría) + lo que quedó (EF) − lo que había (EI) − lo que entró (cesiones de Cría).
+  // Los traslados entre rodeos de Recría no cuentan (quedan adentro). Los muertos
+  // no suman kilos. Peso de cada línea: el cargado; si falta, la última pesada del
+  // rodeo a esa fecha. Lo que no tiene ningún peso se avisa y no suma.
+  const kgRc311 = { ef: 0, ventas: 0, cesEnv: 0, repos: 0, ei: 0, cesRec: 0, faltan: [] };
+  const pesoMov311_ = (m, rodeoPesada) => Number(m.peso_prom_kg) || ultimaPesadaACorte_(rodeoPesada, m.fecha || '9999-12-31');
+  efDetalleCampanaRec.forEach(r => { if (r.pesoP) kgRc311.ef += r.stock * r.pesoP; else kgRc311.faltan.push('EF ' + r.rodeo.nombre + ' (' + fn(r.stock) + ' cab.)'); });
+  eiHeredadoDetalleRec.forEach(r => { if (r.pesoP) kgRc311.ei += r.cant * r.pesoP; else kgRc311.faltan.push('EI ' + r.rodeo.nombre + ' (' + fn(r.cant) + ' cab.)'); });
+  propiosEIRec.forEach(m => { const pz = pesoMov311_(m, m.rodeo_destino_id); const c = Number(m.cantidad) || 0; if (pz) kgRc311.ei += c * pz; else kgRc311.faltan.push('Saldo inicial ' + rodeoNombre(m.rodeo_destino_id) + ' ' + fd(m.fecha) + ' (' + fn(c) + ' cab.)'); });
+  ventasCampanaRec.forEach(v => { const kg = Number(v.peso_campo_kg) || 0; if (kg) kgRc311.ventas += kg; else kgRc311.faltan.push('Venta ' + rodeoNombre(v.rodeo_id) + ' ' + fd(v.fecha_salida) + ' (' + fn(v.cant_animales) + ' cab.)'); });
+  egresosCampanaRec.filter(e => e.destino === 'Engorde').forEach(e => { const c = Number(e.cant_animales) || 0, pz = Number(e.peso_prom_kg) || 0; if (pz) kgRc311.cesEnv += c * pz; else kgRc311.faltan.push('Cesión a Terminación ' + rodeoNombre(e.rodeo_id) + ' ' + fd(e.fecha) + ' (' + fn(c) + ' cab.)'); });
+  reposicionACriaCampanaRec.forEach(m => { const c = Number(m.cantidad) || 0, pz = pesoMov311_(m, m.rodeo_origen_id); if (pz) kgRc311.repos += c * pz; else kgRc311.faltan.push('Reposición ' + rodeoNombre(m.rodeo_origen_id) + ' ' + fd(m.fecha) + ' (' + fn(c) + ' cab.)'); });
+  cesRecCria310.forEach(m => { const c = Number(m.cantidad) || 0, pz = pesoMov311_(m, m.rodeo_origen_id); if (pz) kgRc311.cesRec += c * pz; else kgRc311.faltan.push('Cesión de Cría ' + rodeoNombre(m.rodeo_destino_id) + ' ' + fd(m.fecha) + ' (' + fn(c) + ' cab.)'); });
+  const kgProdRc311 = kgRc311.ventas + kgRc311.cesEnv + kgRc311.repos + kgRc311.ef - kgRc311.ei - kgRc311.cesRec;
+  // Costo por kg = solo los costos de producción de la campaña (alimentación, veterinaria,
+  // sueldos y honorarios); la hacienda (EI y cesiones recibidas) ya está restada en los kilos.
+  const costoProdRc311 = egAlimCampanaRec + egVetCampanaRec + egSueldosCampanaRec + egSueldosCampanaRec_hv;
+  const costoKgRc311 = kgProdRc311 > 0 ? costoProdRc311 / kgProdRc311 : null;
+  const margenKgRc311 = kgProdRc311 > 0 ? margenCampanaRec / kgProdRc311 : null;
+  const cabPromRc311 = (efCab310 + eiCab310) / 2;
+  const kgHaRc311 = haRecria > 0 ? kgProdRc311 / haRecria : null;
+  // v310 -- margen por ha de la CAMPAÑA elegida y en la moneda elegida (antes usaba el margen histórico en $)
+  const margenPorHaRc310 = haRecria > 0 ? margenCampanaRec / haRecria : null;
+  const mcRc310 = margenCampanaRec >= 0 ? 'var(--green)' : 'var(--red)';
+  if (margenPorHaRc310 !== null || camposRecriaSinHa) {
+    h += `<div class="panel" style="background:var(--bg2);margin-bottom:16px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text2)">Margen Bruto / ha — Recría</div>
+          <div style="font-size:11px;color:var(--text3);margin-top:3px">${campSelec?campoNombre(campSelec):'Todos los campos con Recría'} · ${fn(haRecria,0)} ha${camposRecriaSinHa?' · ⚠ hay campos sin hectáreas cargadas, no entran en la suma':''}</div>
+        </div>
+        <div style="font-size:24px;font-weight:800;color:${mcRc310}">${margenPorHaRc310!==null?(margenPorHaRc310>=0?'':'-')+fnMoneda_(Math.abs(margenPorHaRc310),moneda):'—'}</div>
+      </div>
+    </div>`;
+  }
+  h += `<div class="panel">
+    <div class="panel-title">📊 Producción de la campaña ${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:''}</div>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-icon">⚖</div><div class="kpi-label">Kg producidos</div><div class="kpi-val">${fn(Math.round(kgProdRc311))} kg</div><div class="kpi-sub">${cabPromRc311>0?fn(kgProdRc311/cabPromRc311,0)+' kg por cab. promedio':''}</div></div>
+      ${kgHaRc311!==null?`<div class="kpi"><div class="kpi-icon">🌾</div><div class="kpi-label">Kg producidos / ha</div><div class="kpi-val">${fn(kgHaRc311,0)} kg</div></div>`:''}
+      ${costoKgRc311!==null?`<div class="kpi"><div class="kpi-icon">💲</div><div class="kpi-label">Costo / kg producido</div><div class="kpi-val">${fnMoneda_(costoKgRc311,moneda)}</div><div class="kpi-sub">alimentación + veterinaria + sueldos + honorarios</div></div>`:''}
+      ${margenKgRc311!==null?`<div class="kpi"><div class="kpi-icon">${margenKgRc311>=0?'📈':'📉'}</div><div class="kpi-label">Margen / kg producido</div><div class="kpi-val ${margenKgRc311>=0?'kpi-pos':'kpi-neg'}">${fnMoneda_(margenKgRc311,moneda)}</div></div>`:''}
+    </div>
+    <details style="margin-top:10px"><summary style="cursor:pointer;font-size:12px;color:var(--text2)">▸ Cómo se calculan los kilos${kgRc311.faltan.length?` <span style="color:var(--red);font-weight:600">· ⚠ ${kgRc311.faltan.length} sin peso (no suman)</span>`:''}</summary>
+      <div class="tw" style="margin-top:6px"><table class="dt"><tbody>
+        <tr><td>+ Ventas (kg campo)</td><td class="tr">${fn(Math.round(kgRc311.ventas))} kg</td></tr>
+        <tr><td>+ Cesiones a Terminación</td><td class="tr">${fn(Math.round(kgRc311.cesEnv))} kg</td></tr>
+        <tr><td>+ Reposición a Cría</td><td class="tr">${fn(Math.round(kgRc311.repos))} kg</td></tr>
+        <tr><td>+ Existencia final</td><td class="tr">${fn(Math.round(kgRc311.ef))} kg</td></tr>
+        <tr><td>− Existencia inicial</td><td class="tr">${fn(Math.round(kgRc311.ei))} kg</td></tr>
+        <tr><td>− Cesiones recibidas de Cría</td><td class="tr">${fn(Math.round(kgRc311.cesRec))} kg</td></tr>
+        <tr style="background:var(--bg2);font-weight:800"><td>= Kg producidos</td><td class="tr">${fn(Math.round(kgProdRc311))} kg</td></tr>
+      </tbody></table></div>
+      <div style="font-size:11px;color:var(--text3);margin-top:4px">Peso de cada línea: el cargado; si falta, la última pesada del rodeo a esa fecha. Los muertos no suman kilos. Los traslados entre rodeos de Recría no cuentan.</div>
+      ${kgRc311.faltan.length?`<div style="font-size:12px;color:var(--red);margin-top:6px">Sin peso: ${kgRc311.faltan.join(' · ')}</div>`:''}
+    </details>
+  </div>`;
+
   // ── Detalle EF (Existencia Final valorizada) — por campaña ──────────────
   if (efDetalleCampanaRec.length) {
-    h += `<div class="panel"><div class="panel-title">📦 Existencia Final (EF) valorizada — por rodeo, campaña ${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:''}</div>
+    h += `<details class="panel dash-det" ${dashDetAttrs_('rc-ef')}>
+      <summary class="panel-title"><span><span class="dd-flecha">▸</span>📦 Existencia Final (EF) — por rodeo · ${fn(efDetalleCampanaRec.reduce((s,r)=>s+r.stock,0))} cab. · ${fnMoneda_(stockValRecriaCampana,moneda)}</span></summary>
       <p class="helper-text">Valorizada al ${esCampanaActivaRecria?'precio vigente a la fecha de corte ('+fd(fechaValorEFRec)+')':'precio vigente al cierre de la campaña ('+fd(fechaValorEFRec)+')'}.</p>
       <div class="tw"><table class="dt"><thead><tr>
         <th>Rodeo</th><th class="tc">Cantidad</th><th class="tr">Peso prom.</th><th class="tr">Método</th><th class="tr">Precio unit. ($/cab.)</th><th class="tr">Total</th>
@@ -9885,7 +10055,7 @@ function buildRecriaDashboard() {
     h += `<tr style="background:var(--bg2);font-weight:800"><td class="tr">TOTAL EF</td>
       <td class="tc">${fn(efDetalleCampanaRec.reduce((s,r)=>s+r.stock,0))} cab.</td><td class="tr"></td><td class="tr"></td><td class="tr"></td>
       <td class="tr" style="color:var(--green-text);font-size:15px">${fnMoneda_(stockValRecriaCampana,moneda)}</td></tr>`;
-    h += `</tbody></table></div></div>`;
+    h += `</tbody></table></div></details>`; // v310
   }
 
   // ── Detalle EI (Existencia Inicial valorizada) — por campaña ────────────
@@ -9894,7 +10064,9 @@ function buildRecriaDashboard() {
   // Iniciales reales cargados directamente en esta campaña (si los hay),
   // cada uno valorizado a su propia fecha.
   if (eiHeredadoDetalleRec.length || propiosEIRec.length) {
-    h += `<div class="panel"><div class="panel-title">📦 Existencia Inicial (EI) valorizada — por rodeo, campaña ${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:''}</div>`;
+    const totEICabRc310 = eiHeredadoDetalleRec.reduce((s,r)=>s+r.cant,0) + propiosEIRec.reduce((s,m)=>s+(Number(m.cantidad)||0),0);
+    h += `<details class="panel dash-det" ${dashDetAttrs_('rc-ei')}>
+      <summary class="panel-title"><span><span class="dd-flecha">▸</span>📦 Existencia Inicial (EI) — por rodeo · ${fn(totEICabRc310)} cab. · ${fnMoneda_(totalEICampanaRec,moneda)}</span></summary>`; // v310
     if (eiHeredadoDetalleRec.length) {
       h += `<p class="helper-text">Heredada del cierre de la campaña anterior (calculada, no es un Movimiento cargado) — valorizada al precio vigente al ${fd(campAnteriorObjRec.fecha_fin)}:</p>
       <div class="tw"><table class="dt"><thead><tr><th>Rodeo</th><th class="tc">Cantidad</th><th class="tr">Peso prom.</th><th class="tr">Método</th><th class="tr">Precio unit. ($/cab.)</th><th class="tr">Total</th></tr></thead><tbody>`;
@@ -9935,86 +10107,9 @@ function buildRecriaDashboard() {
     const totEICampanaCab = eiHeredadoDetalleRec.reduce((s,r)=>s+r.cant,0) + propiosEIRec.reduce((s,m)=>s+(Number(m.cantidad)||0),0);
     h += `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-weight:800">
       <span>TOTAL EI — ${fn(totEICampanaCab)} cab.</span><span>${fnMoneda_(totalEICampanaRec,moneda)}</span>
-    </div></div>`;
+    </div></details>`; // v310
   }
 
-  if (margenPorHaRecria !== null || camposRecriaSinHa) {
-    h += `<div class="panel" style="background:var(--bg2);margin-bottom:16px">
-      <div style="display:flex;justify-content:space-between;align-items:center">
-        <div>
-          <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text2)">Margen Bruto / ha — Recría</div>
-          <div style="font-size:11px;color:var(--text3);margin-top:3px">${campSelec?campoNombre(campSelec):'Todos los campos con Recría'} · ${fn(haRecria,0)} ha${camposRecriaSinHa?' · ⚠ hay campos sin hectáreas cargadas, no entran en la suma':''}</div>
-        </div>
-        <div style="font-size:24px;font-weight:800;color:${mc}">${margenPorHaRecria!==null?(margenPorHaRecria>=0?'':'-')+fnMoneda_(Math.abs(margenPorHaRecria),moneda):'—'}</div>
-      </div>
-    </div>`;
-  }
-  h += `<div class="panel">
-    <div class="panel-title">📊 KPIs de producción</div>
-    <div class="kpi-grid">
-      <div class="kpi"><div class="kpi-icon">🐄</div><div class="kpi-label">Rodeos activos</div><div class="kpi-val">${rodeosIdsFilt.size}</div></div>
-      <div class="kpi"><div class="kpi-icon">⚖</div><div class="kpi-label">Kg ganado total</div><div class="kpi-val">${kgGanadoTotal>0?fn(Math.round(kgGanadoTotal))+' kg':'—'}</div><div class="kpi-sub">${cabezasConPesada>0?fn(cabezasConPesada)+' cab. con 2+ pesadas':''}</div></div>
-      ${costoPorKg!==null?`<div class="kpi"><div class="kpi-icon">💲</div><div class="kpi-label">Costo/kg ganado</div><div class="kpi-val">${fnMoneda_(costoPorKg,moneda)}</div></div>`:''}
-      ${margenPorKg!==null?`<div class="kpi"><div class="kpi-icon">${margenPorKg>=0?'📈':'📉'}</div><div class="kpi-label">Margen/kg ganado</div><div class="kpi-val ${margenPorKg>=0?'kpi-pos':'kpi-neg'}">${fnMoneda_(margenPorKg,moneda)}</div></div>`:''}
-    </div>
-  </div>`;
-
-  // Sueldos KPI
-  h += buildSueldoKpiPanel_('recria');
-
-  // (La tabla vieja "Stock final valorizado (EF) — por rodeo" se sacó de
-  // acá — para la campaña activa daba el mismo número que la nueva
-  // "Existencia Final (EF) valorizada — por rodeo, campaña X" de más
-  // arriba, porque las dos valorizan a la fecha de corte cuando la campaña
-  // está activa. Quedaba duplicada.)
-
-  // ── Conciliación de Existencia POR CAMPAÑA — Recría (cabezas) ────────────
-  // NUEVO — Existencia Inicial recursiva (EI = EF de la campaña anterior),
-  // mismo mecanismo que ya tiene Cría. Convive por ahora con el panel de más
-  // abajo (acumulado histórico a la fecha de corte, sin campaña) — ese no se
-  // toca en esta pasada; una vez que este cierre bien en todas las campañas
-  // se evalúa si lo reemplaza.
-  h += `<div class="section-label">📅 Existencia por campaña — ${campSelecCampanaObjRec ? campSelecCampanaObjRec.nombre : '—'}${esCampanaActivaRecria ? ' (activa)' : ' (cerrada)'}</div>`;
-  // DIAGNÓSTICO TEMPORAL — para encontrar por qué cambiar de campaña no
-  // cambiaba los números. Muestra el rango de fechas real de la campaña
-  // elegida (según el catálogo Campañas) y cuántos registros de cada hoja
-  // entraron en el cálculo de ESTA campaña puntual. Si al cambiar de
-  // campaña estos conteos NO cambian, el problema está en el filtro; si
-  // cambian pero el total de cabezas da igual, es coincidencia de datos.
-  // Se saca en cuanto quede confirmado que anda bien.
-  h += `<div style="font-size:12px;color:var(--text2);margin-bottom:10px;padding:8px 12px;background:var(--bg2);border-radius:8px">
-    🔍 Diagnóstico — Campaña "${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:'?'}": ${campSelecCampanaObjRec?campSelecCampanaObjRec.fecha_inicio:'?'} a ${campSelecCampanaObjRec?(campSelecCampanaObjRec.fecha_fin||'(sin fecha fin)'):'?'}
-    · Movimientos incluidos: ${movsCampanaRec.length} · Ventas incluidas: ${ventasCampanaRec.length} · Mortandad incluida: ${mortandadCampanaRec.length}
-    · Saldos Iniciales propios de esta campaña: ${eiRecriaCampana_(campSelecCampanaRec).propios.length}
-  </div>`;
-  h += buildConciliacionCabezas_('Recría — ' + (campSelecCampanaObjRec ? campSelecCampanaObjRec.nombre : 'campaña'), {
-    ei: eiCabRecriaCampana, compras: clasRecCampana.compras, cesionesRecibidas: clasRecCampana.cesionesRecibidas,
-    nacimientos: 0, cesionesEnviadas: clasRecCampana.cesionesEnviadas,
-    ventas: ventasCabRecriaCampana, mortandad: mortCabRecriaCampana,
-  }, efCabRecriaCampanaReal);
-
-  // (La tabla de detalle "EI por rodeo" en cabezas se sacó de acá — quedaba
-  // duplicada con "Existencia Inicial (EI) valorizada — por rodeo" de más
-  // arriba, que ya muestra cabezas Y valor en una sola tabla.)
-
-  // (El panel "Recría (histórico acumulado) — Conciliación de Existencia"
-  // se sacó de acá — quedaba confuso al lado del de la campaña activa,
-  // mostrando "EF calculado: 885" en los dos pero con un desglose de EI
-  // distinto. Las variables de abajo (eiCabRecria, clasRec, etc.) NO se
-  // borraron: siguen alimentando S._resultRecria, que lee el consolidado
-  // "Margen Bruto Ganadero" — solo se sacó lo que se MOSTRABA acá.)
-
-  // (La tabla vieja "Saldo inicial (EI) — por rodeo" se sacó de acá — quedaba
-  // duplicada con "Existencia Inicial (EI) valorizada — por rodeo, campaña X"
-  // de más arriba, que ya muestra lo mismo con más contexto: heredado de la
-  // campaña anterior + Saldos Iniciales propios de esta campaña.)
-  } // cierre if (page === 'recria_dashboard') — fin del resumen, no se repite en Costos
-
-  // ── Detalle (Cesiones, Ventas, Alimentación, Veterinaria) ──────────────
-  // Mismo patrón que Cría: en el Dashboard va el resumen (tamaño acotado);
-  // el detalle línea por línea vive en "Costos". Ningún total cambia entre
-  // una y otra, solo dónde se imprime.
-  if (page === 'recria_dashboard_costos') {
   // ── Detalle Cesiones recibidas de Cría — SCOPEADO POR CAMPAÑA (usa
   // movsCampanaRec, ya filtrado por campanaEfectiva_ === campaña elegida,
   // en vez de "movs" que solo filtraba por fecha de corte) ────────────────
@@ -10026,7 +10121,9 @@ function buildRecriaDashboard() {
   });
   if (cesRecCria.length) {
     const pesadasAll = S.cache.pesadas||[];
-    h += `<div class="panel"><div class="panel-title">⬇ Cesiones recibidas de Cría — detalle (campaña ${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:''})</div>
+    h += `<details class="panel dash-det" ${dashDetAttrs_('rc-cesrec')}>
+      <summary class="panel-title"><span><span class="dd-flecha">▸</span>⬇ Cesiones recibidas de Cría · ${fn(cesRecCria.length)} · ${fnMoneda_(egCesionCriaCampanaRec,moneda)}</span></summary>
+      <div style="font-size:12px;margin:2px 0 8px"><a href="javascript:void(0)" onclick="goto('cesiones_cria')">Corregir en Cesiones de Cría ↗</a></div>
       <div class="tw"><table class="dt"><thead><tr>
         <th>Fecha</th><th>Rodeo origen</th><th>Rodeo destino</th>
         <th class="tc">Cab.</th><th class="tc">Kg prom.</th><th class="tr">Precio</th><th class="tr">Total</th>
@@ -10060,12 +10157,14 @@ function buildRecriaDashboard() {
     });
     h += `<tr style="background:var(--bg2);font-weight:800"><td colspan="6" class="tr">TOTAL cesiones recibidas</td>
       <td class="tr" style="color:var(--clay-text);font-size:15px">${fnMoneda_(totCesRec,moneda)}</td></tr>`;
-    h += `</tbody></table></div></div>`;
+    h += `</tbody></table></div></details>`; // v310
   }
 
   // ── Detalle Cesiones enviadas a Terminación — SCOPEADO POR CAMPAÑA ──────
   if (egresosCampanaRec.filter(e=>e.destino==='Engorde').length) {
-    h += `<div class="panel"><div class="panel-title">⬆ Cesiones enviadas a Terminación — detalle (campaña ${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:''})</div>
+    h += `<details class="panel dash-det" ${dashDetAttrs_('rc-cesenv')}>
+      <summary class="panel-title"><span><span class="dd-flecha">▸</span>⬆ Cesiones a Terminación · ${fn(egresosCampanaRec.filter(e=>e.destino==='Engorde').length)} · ${fnMoneda_(ingCesionEngCampanaRec,moneda)}</span></summary>
+      <div style="font-size:12px;margin:2px 0 8px"><a href="javascript:void(0)" onclick="goto('cesiones_recria')">Corregir en Cesiones a Terminación ↗</a></div>
       <div class="tw"><table class="dt"><thead><tr>
         <th>Fecha</th><th>Rodeo origen</th><th>Rodeo destino</th>
         <th class="tc">Cab.</th><th class="tc">Kg prom.</th><th class="tr">$/kg</th><th class="tr">Total</th>
@@ -10085,13 +10184,15 @@ function buildRecriaDashboard() {
     });
     h += `<tr style="background:var(--bg2);font-weight:800"><td colspan="6" class="tr">TOTAL cesiones enviadas</td>
       <td class="tr" style="color:var(--green-text);font-size:15px">${fnMoneda_(totCesEnv,moneda)}</td></tr>`;
-    h += `</tbody></table></div></div>`;
+    h += `</tbody></table></div></details>`; // v310
   }
 
   // ── Detalle Reposición a Cría — SCOPEADO POR CAMPAÑA (espejo de "Cesiones
   // (Reposición de Vientres)" del lado de Cría) ────────────────────────────
   if (reposicionACriaCampanaRec.length) {
-    h += `<div class="panel"><div class="panel-title">🐮 Reposición a Cría — detalle (campaña ${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:''})</div>
+    h += `<details class="panel dash-det" ${dashDetAttrs_('rc-repos')}>
+      <summary class="panel-title"><span><span class="dd-flecha">▸</span>🐮 Reposición a Cría · ${fn(reposicionACriaCampanaRec.length)} · ${fnMoneda_(ingReposicionACriaCampanaRec,moneda)}</span></summary>
+      <div style="font-size:12px;margin:2px 0 8px"><a href="javascript:void(0)" onclick="goto('movimientos')">Corregir en Movimientos de Hacienda ↗</a></div>
       <div class="tw"><table class="dt"><thead><tr>
         <th>Fecha</th><th>Rodeo origen</th><th>Rodeo destino</th>
         <th class="tc">Cab.</th><th class="tc">Kg prom.</th><th class="tr">Precio</th><th class="tr">Total</th>
@@ -10126,15 +10227,19 @@ function buildRecriaDashboard() {
     });
     h += `<tr style="background:var(--bg2);font-weight:800"><td colspan="6" class="tr">TOTAL Reposición a Cría</td>
       <td class="tr" style="color:var(--green-text);font-size:15px">${fnMoneda_(totReposCampana,moneda)}</td></tr>`;
-    h += `</tbody></table></div></div>`;
+    h += `</tbody></table></div></details>`; // v310
   }
 
   // ── Detalle Ventas — SCOPEADO POR CAMPAÑA ────────────────────────────────
   if (ventasCampanaRec.length) {
-    h += `<div class="panel"><div class="panel-title">💰 Ventas — detalle (campaña ${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:''})</div>
+    h += `<details class="panel dash-det" ${dashDetAttrs_('rc-ventas')}>
+      <summary class="panel-title"><span><span class="dd-flecha">▸</span>💰 Ventas · ${fn(ventasCampanaRec.length)} ventas · ${fnMoneda_(ingVentasCampanaRec,moneda)}</span></summary>
+      <div style="font-size:12px;margin:2px 0 8px">✎ en cada venta para corregirla acá, o <a href="javascript:void(0)" onclick="goto('ventas')">ir a Ventas ↗</a></div>
+      <div style="font-size:12px;font-weight:700;color:var(--text2);margin:4px 0">Resumen por categoría</div>${resumenVentasCatRc310_}
+      <div style="font-size:12px;font-weight:700;color:var(--text2);margin:12px 0 4px">Venta por venta</div>
       <div class="tw"><table class="dt"><thead><tr>
         <th>Fecha</th><th>Rodeo</th><th class="tc">Cab.</th>
-        <th class="tr">Kg campo</th><th class="tr">Precio pactado</th><th class="tr">Importe liq.</th><th class="tr">Precio ($/cab.)</th><th class="tr">Total</th>
+        <th class="tr">Kg campo</th><th class="tr">Precio pactado</th><th class="tr">Importe liq.</th><th class="tr">Precio ($/cab.)</th><th class="tr">Total</th><th></th>
       </tr></thead><tbody>`;
     let totVent=0;
     ventasCampanaRec.slice().sort((a,b)=>String(a.fecha_salida||'').localeCompare(String(b.fecha_salida||''))).forEach(v=>{
@@ -10152,117 +10257,25 @@ function buildRecriaDashboard() {
         <td class="tr">${pPact?'$ '+fn(pPact)+'/kg':'—'}</td>
         <td class="tr">${imLiq?fnMoneda_(imLiqConv,moneda):'<span style="color:var(--gold-text);font-size:11px">pendiente</span>'}</td>
         <td class="tr">${precioCab?fnMoneda_(precioCab,moneda):'—'}</td>
-        <td class="tr"><strong>${total?fnMoneda_(totalConv,moneda):'—'}</strong></td></tr>`;
+        <td class="tr"><strong>${total?fnMoneda_(totalConv,moneda):'—'}</strong></td>
+        <td class="tc"><button class="btn btn-ghost btn-sm" title="Editar esta venta" onclick="openEditModal('ventas','venta_id','${v.venta_id}')">✎</button></td></tr>`;
     });
     h += `<tr style="background:var(--bg2);font-weight:800"><td colspan="6" class="tr">TOTAL ventas</td><td class="tr"></td>
-      <td class="tr" style="color:var(--green-text);font-size:15px">${fnMoneda_(totVent,moneda)}</td></tr>`;
-    h += `</tbody></table></div></div>`;
+      <td class="tr" style="color:var(--green-text);font-size:15px">${fnMoneda_(totVent,moneda)}</td><td></td></tr>`;
+    h += `</tbody></table></div></details>`; // v310
   }
 
-  // ── Detalle Alimentación y Veterinaria ───────────────────────────────────
-  const buildInsumoTableRec_ = (filas, titulo) => {
-    if (!filas.length) return '';
-    let t = `<div class="panel"><div class="panel-title">${titulo}</div>
-      <div class="tw"><table class="dt"><thead><tr>
-        <th>Fecha</th><th>Producto</th><th>Rodeo</th><th class="tc">Cantidad</th><th class="tr">Costo</th>
-      </tr></thead><tbody>`;
-    let tot=0;
-    filas.slice().sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha))).forEach(d=>{
-      tot+=d.costo;
-      t+=`<tr><td>${fd(d.fecha)}</td><td>${d.prod}</td><td>${d.rodeo}</td>
-        <td class="tc">${fn(d.cant)}</td><td class="tr"><strong>${fnMoneda_(d.costo,moneda)}</strong></td></tr>`;
-    });
-    t+=`<tr style="background:var(--bg2);font-weight:800"><td colspan="4" class="tr">TOTAL</td>
-      <td class="tr" style="color:var(--clay-text);font-size:15px">${fnMoneda_(tot,moneda)}</td></tr>`;
-    return t+'</tbody></table></div></div>';
-  };
-  if (detalleAlimCampanaRec.length) h += buildInsumoTableRec_(detalleAlimCampanaRec, `🌿 Alimentación e insumos — detalle (campaña ${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:''})`);
-  if (detalleVetCampanaRec.length)  h += buildInsumoTableRec_(detalleVetCampanaRec,  `💉 Veterinaria — detalle (campaña ${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:''})`);
-  } else {
-    // ── Resumen de Ventas por categoría de rodeo ──────────────────────
-    if (ventasCampanaRec.length) {
-      const porCategoriaVentaRec = {};
-      ventasCampanaRec.forEach(v => {
-        const rodeo = rodeosAllMap[String(v.rodeo_id)];
-        const cat = rodeo?.categoria || 'sin categoría';
-        const total = Number(v.importe_liq) || (Number(v.precio_pactado) * (Number(v.peso_campo_kg) || Number(v.cant_animales))) || 0;
-        const totalConv = convertirAMoneda_(total, v.fecha_salida, moneda);
-        if (!porCategoriaVentaRec[cat]) porCategoriaVentaRec[cat] = { cant: 0, cab: 0, kg: 0, total: 0 };
-        porCategoriaVentaRec[cat].cant += 1;
-        porCategoriaVentaRec[cat].cab += Number(v.cant_animales) || 0;
-        porCategoriaVentaRec[cat].kg += Number(v.peso_campo_kg) || 0;
-        porCategoriaVentaRec[cat].total += totalConv;
-      });
-      let totCabVentaRec = 0, totKgVentaRec = 0, totValVentaRec = 0;
-      h += `<div class="panel">
-        <div class="panel-title">💰 Ventas — resumen por categoría (campaña ${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:''})</div>
-        <div class="tw"><table class="dt"><thead><tr>
-          <th>Categoría</th><th class="tc">Ventas</th><th class="tc">Cab.</th><th class="tr">Kg campo</th><th class="tr">Total</th>
-        </tr></thead><tbody>`;
-      Object.keys(porCategoriaVentaRec).sort().forEach(cat => {
-        const d = porCategoriaVentaRec[cat];
-        totCabVentaRec += d.cab; totKgVentaRec += d.kg; totValVentaRec += d.total;
-        const catLabel = cat.charAt(0).toUpperCase() + cat.slice(1);
-        h += `<tr><td><strong>${catLabel}</strong></td><td class="tc">${fn(d.cant)}</td><td class="tc">${fn(d.cab)}</td>
-          <td class="tr">${d.kg?fn(d.kg)+' kg':'—'}</td><td class="tr"><strong>${fnMoneda_(d.total,moneda)}</strong></td></tr>`;
-      });
-      h += `<tr style="background:var(--bg2);font-weight:800">
-        <td class="tr">TOTAL ventas</td><td class="tc">${fn(ventasCampanaRec.length)}</td><td class="tc">${fn(totCabVentaRec)}</td>
-        <td class="tr">${totKgVentaRec?fn(totKgVentaRec)+' kg':'—'}</td>
-        <td class="tr" style="color:var(--green-text);font-size:15px">${fnMoneda_(totValVentaRec,moneda)}</td>
-      </tr>`;
-      h += `</tbody></table></div>
-        <div style="font-size:11px;color:var(--text3);margin-top:6px;padding:0 4px 4px">Detalle fecha por fecha en <a href="javascript:void(0)" onclick="goto('recria_dashboard_costos')">💲 Costos</a>.</div>
-      </div>`;
-    }
-
-    // ── Resumen de Alimentación y Veterinaria por producto ────────────
-    const buildResumenInsumoRec_ = (filas, titulo, icono) => {
-      if (!filas.length) return '';
-      const porProd = {};
-      filas.forEach(d => {
-        if (!porProd[d.prod]) porProd[d.prod] = { cant: 0, costo: 0 };
-        porProd[d.prod].cant += d.cant;
-        porProd[d.prod].costo += d.costo;
-      });
-      let tot = 0;
-      let t = `<div class="panel"><div class="panel-title">${icono} ${titulo} — resumen por producto (campaña ${campSelecCampanaObjRec?campSelecCampanaObjRec.nombre:''})</div>
-        <div class="tw"><table class="dt"><thead><tr>
-          <th>Producto</th><th class="tc">Cantidad</th><th class="tr">Costo</th>
-        </tr></thead><tbody>`;
-      Object.keys(porProd).sort((a,b)=>porProd[b].costo-porProd[a].costo).forEach(prod => {
-        const d = porProd[prod];
-        tot += d.costo;
-        t += `<tr><td>${prod}</td><td class="tc">${fn(d.cant)}</td><td class="tr"><strong>${fnMoneda_(d.costo,moneda)}</strong></td></tr>`;
-      });
-      t += `<tr style="background:var(--bg2);font-weight:800"><td colspan="2" class="tr">TOTAL</td>
-        <td class="tr" style="color:var(--clay-text);font-size:15px">${fnMoneda_(tot,moneda)}</td></tr>`;
-      t += `</tbody></table></div>
-        <div style="font-size:11px;color:var(--text3);margin-top:6px;padding:0 4px 4px">Detalle consumo por consumo en <a href="javascript:void(0)" onclick="goto('recria_dashboard_costos')">💲 Costos</a>.</div>
-      </div>`;
-      return t;
-    };
-    h += buildResumenInsumoRec_(detalleAlimCampanaRec, 'Alimentación e insumos', '🌿');
-    h += buildResumenInsumoRec_(detalleVetCampanaRec, 'Veterinaria', '💉');
-  }
-
-  // Mortandad — al final del dashboard, destacada en rojo
-  if (mortTotal > 0) {
-    h += `<div class="panel" style="border:2px solid var(--red);background:rgba(200,50,50,0.06);margin-bottom:16px">
-      <div class="panel-title" style="color:var(--red)">💀 Mortandad en Recría</div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px">`;
-    Object.entries(mortPorRodeo).forEach(([rid,cant])=>{
-      const r = rodeosFiltBase.find(x=>String(x.rodeo_id)===String(rid));
-      h += `<div style="background:rgba(200,50,50,0.15);border-radius:8px;padding:10px 16px;border:1px solid var(--red)">
-        <div style="font-size:11px;font-weight:700;color:var(--red);text-transform:uppercase">${r?.nombre||'Rodeo '+rid}</div>
-        <div style="font-size:26px;font-weight:800;color:var(--red)">${cant} <span style="font-size:13px">baja${cant>1?'s':''}</span></div>
-      </div>`;
-    });
-    h += `<div style="background:rgba(200,50,50,0.25);border-radius:8px;padding:10px 16px;border:2px solid var(--red)">
-      <div style="font-size:11px;font-weight:700;color:var(--red);text-transform:uppercase">Total</div>
-      <div style="font-size:30px;font-weight:800;color:var(--red)">${mortTotal} <span style="font-size:13px">bajas</span></div>
-    </div></div>
-      <div style="font-size:12px;color:var(--red)">⚠ La mortandad no se contabiliza como egreso — su impacto está reflejado en el menor stock al cierre.</div>
+  // v310 -- mortandad de la campaña elegida (antes: toda la historia hasta la fecha de corte)
+  const mortRc310 = mortandadCampanaRec.reduce((s, m) => s + (Number(m.cantidad) || 1), 0);
+  if (mortRc310 > 0) {
+    const porRodRc = {};
+    mortandadCampanaRec.forEach(m => { const k = rodeoNombre(m.rodeo_id); porRodRc[k] = (porRodRc[k] || 0) + (Number(m.cantidad) || 1); });
+    h += `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--bg2);border-radius:8px;margin-bottom:16px;flex-wrap:wrap;gap:8px">
+      <div style="font-size:13px;color:var(--text2)">💀 <strong>${fn(mortRc310)}</strong> muerte${mortRc310===1?'':'s'} en Recría
+        <span style="font-size:12px;color:var(--text3)">(${Object.entries(porRodRc).sort((a,b)=>b[1]-a[1]).map(([k,v])=>k+' '+fn(v)).join(' · ')})</span>
+        <span style="font-size:11px;color:var(--text3);margin-left:6px">— ya restadas del stock al cierre</span>
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="goto('mortandad')">☠ Ver en Mortandad</button>
     </div>`;
   }
 
