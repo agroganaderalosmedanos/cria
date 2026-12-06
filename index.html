@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_315';
+const APP_VERSION = 'index_consolidado_4_6_155_316';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -13337,6 +13337,42 @@ function buildEngordeDashboard_(rodeosEng, fm) {
   // conjunto de registros que arma el total de "🌾 Alimentación" de arriba),
   // mostrando la cantidad total consumida en la unidad propia de cada insumo
   // (ej: 340 fardos de alfalfa, 1.200 kg de maíz, 45 días de silo, etc.).
+  // v316 -- KILOS PRODUCIDOS EN LA CAMPAÑA (Crist, 05/12/2026), mismo balance que Recría:
+  // salidas (ventas) + EF − EI − entradas (cesiones de Recría, compras). Los traslados
+  // entre corrales propios no cuentan. Peso: el cargado; si falta, la última pesada a esa fecha.
+  const kgTm = { ventas: 0, ef: 0, ei: 0, cesRec: 0, compras: 0, faltan: [] };
+  ventasEng.forEach(v => { const kg = Number(v.peso_campo_kg) || 0; if (kg) kgTm.ventas += kg; else kgTm.faltan.push('Venta ' + rodeoNombre(v.rodeo_id) + ' ' + fd(v.fecha_salida) + ' (' + fn(v.cant_animales) + ' cab.)'); });
+  stockDetalleRows.forEach(r => { if (r.pesoP) kgTm.ef += r.stock * r.pesoP; else kgTm.faltan.push('EF ' + r.rodeo.nombre + ' (' + fn(r.stock) + ' cab.)'); });
+  eiHeredadoDetalleTerm_.forEach(r => { if (r.pesoP) kgTm.ei += r.cant * r.pesoP; else kgTm.faltan.push('EI ' + r.rodeo.nombre + ' (' + fn(r.cant) + ' cab.)'); });
+  propiosEITerm_.forEach(m => { const c = Number(m.cantidad) || 0, pz = Number(m.peso_prom_kg) || ultimaPesadaACorte_(m.rodeo_destino_id, m.fecha); if (pz) kgTm.ei += c * pz; else kgTm.faltan.push('Saldo inicial ' + rodeoNombre(m.rodeo_destino_id) + ' (' + fn(c) + ' cab.)'); });
+  cesionesRecTrasla.forEach(m => { const c = Number(m.cantidad) || 0, pz = valorTrasladoTm314_(m, rodeos).peso; if (pz) kgTm.cesRec += c * pz; else kgTm.faltan.push('Cesión ' + rodeoNombre(m.rodeo_destino_id) + ' ' + fd(m.fecha) + ' (' + fn(c) + ' cab.)'); });
+  cesionesRec.forEach(e => { const c = Number(e.cant_animales) || 0, pz = Number(e.peso_prom_kg) || 0; if (pz) kgTm.cesRec += c * pz; else kgTm.faltan.push('Cesión ' + rodeoNombre(e.rodeo_destino_id) + ' ' + fd(e.fecha) + ' (' + fn(c) + ' cab.)'); });
+  comprasEng.forEach(c => { const n = Number(c.cantidad) || 0, pz = c.rodeo_id ? ultimaPesadaACorte_(c.rodeo_id, c.fecha) || pesoIngresoRodeoAFecha_(c.rodeo_id, c.fecha).peso : 0; if (pz) kgTm.compras += n * pz; else kgTm.faltan.push('Compra ' + fd(c.fecha) + ' (' + fn(n) + ' cab.)'); });
+  const kgProdTm = kgTm.ventas + kgTm.ef - kgTm.ei - kgTm.cesRec - kgTm.compras;
+  const costoProdTm = totalAlim + totalVeter + totalSueldosEng + totalSueldosEng_hv;
+  const cabPromTm = (stockDetalleRows.reduce((a, r) => a + r.stock, 0) + eiCabEng) / 2;
+  h += `<div class="panel">
+    <div class="panel-title">📊 Producción de la campaña ${campSelec}${campoLabel}</div>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-icon">⚖</div><div class="kpi-label">Kg producidos</div><div class="kpi-val">${fn(Math.round(kgProdTm))} kg</div><div class="kpi-sub">${cabPromTm > 0 ? fn(kgProdTm / cabPromTm, 0) + ' kg por cab. promedio' : ''}</div></div>
+      ${kgProdTm > 0 ? `<div class="kpi"><div class="kpi-icon">💲</div><div class="kpi-label">Costo / kg producido</div><div class="kpi-val">${fnMoneda_(costoProdTm / kgProdTm, moneda)}</div><div class="kpi-sub">alimentación + veterinaria + sueldos + honorarios</div></div>
+      <div class="kpi"><div class="kpi-icon">🌾</div><div class="kpi-label">Alimentación / kg producido</div><div class="kpi-val">${fnMoneda_(totalAlim / kgProdTm, moneda)}</div></div>
+      <div class="kpi"><div class="kpi-icon">${margen >= 0 ? '📈' : '📉'}</div><div class="kpi-label">Margen / kg producido</div><div class="kpi-val ${margen >= 0 ? 'kpi-pos' : 'kpi-neg'}">${fnMoneda_(margen / kgProdTm, moneda)}</div></div>` : ''}
+    </div>
+    <details style="margin-top:10px"><summary style="cursor:pointer;font-size:12px;color:var(--text2)">▸ Cómo se calculan los kilos${kgTm.faltan.length ? ` <span style="color:var(--red);font-weight:600">· ⚠ ${kgTm.faltan.length} sin peso (no suman)</span>` : ''}</summary>
+      <div class="tw" style="margin-top:6px"><table class="dt"><tbody>
+        <tr><td>+ Ventas (kg campo)</td><td class="tr">${fn(Math.round(kgTm.ventas))} kg</td></tr>
+        <tr><td>+ Existencia final</td><td class="tr">${fn(Math.round(kgTm.ef))} kg</td></tr>
+        <tr><td>− Existencia inicial</td><td class="tr">${fn(Math.round(kgTm.ei))} kg</td></tr>
+        <tr><td>− Cesiones de Recría</td><td class="tr">${fn(Math.round(kgTm.cesRec))} kg</td></tr>
+        ${kgTm.compras ? `<tr><td>− Compras</td><td class="tr">${fn(Math.round(kgTm.compras))} kg</td></tr>` : ''}
+        <tr style="background:var(--bg2);font-weight:800"><td>= Kg producidos</td><td class="tr">${fn(Math.round(kgProdTm))} kg</td></tr>
+      </tbody></table></div>
+      <div style="font-size:11px;color:var(--text3);margin-top:4px">Peso de cada línea: el cargado; si falta, la última pesada del corral a esa fecha. Los traslados entre corrales propios no cuentan. Los muertos no suman kilos.</div>
+      ${kgTm.faltan.length ? `<div style="font-size:12px;color:var(--red);margin-top:6px">Sin peso: ${kgTm.faltan.join(' · ')}</div>` : ''}
+    </details>
+  </div>`;
+
   // v314 -- "Alimentos consumidos" se sacó: está en 💲 Costos (ver por Producto)
 
   // ── EXISTENCIA INICIAL ─────────────────────────────────────────────
