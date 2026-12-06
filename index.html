@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_314';
+const APP_VERSION = 'index_consolidado_4_6_155_315';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -12290,6 +12290,7 @@ function egPct_(a, b) { if (!b) return '—'; return (a / b * 100).toFixed(1) + 
 // ── ENGORDE — construcción principal ─────────────────────────────────────
 function buildEngorde() {
   const page = S.page;
+  _memoEiTerminacionCampana_ = {}; // v315
   const rodeosEng = rodeosEngordeValidos_();
   const moneda = S.engordeMoneda || 'ARS';
   const fm = p => egFmon_(p, moneda);
@@ -12777,6 +12778,10 @@ function buildDetallesHaciendaTm314_(d) {
   return h;
 }
 function buildEngordeDashboard_(rodeosEng, fm) {
+  // v315 -- la EI de Terminación se recalcula en cada render (como Cría y Recría).
+  // Antes quedaba guardada en memoria desde el primer render, aunque los datos
+  // (movimientos, cierres) todavía no hubieran terminado de cargar.
+  _memoEiTerminacionCampana_ = {};
   if (!rodeosEng.length) return '<div class="empty-state"><span class="ico">◌</span><div class="msg">No hay corrales de Engorde. Creá rodeos con actividad "Engorde" en la hoja Rodeos.</div></div>';
   const moneda = S.engordeMoneda || 'ARS';
 
@@ -15809,6 +15814,7 @@ function buildVerificacionValuacion_(titulo, detalle, fmFn, idPrefix) {
 // (tablas de detalle, Excel, etc.) no necesita ningún cambio.
 
 function calcMargenCriaCampana_(campanaId, corte) {
+  _memoEiCriaCampana_ = {}; // v315
   const corteCria = corte || today();
   const campanasCat = S.cache.campanas || [];
   const campSelecObj = campanasCat.find(c => String(c.campana_id) === String(campanaId));
@@ -15976,6 +15982,7 @@ function calcMargenCriaCampana_(campanaId, corte) {
 }
 
 function calcMargenRecriaCampana_(campanaId, corte) {
+  _memoEiRecriaCampana_ = {}; // v315
   const corteRecria = corte || today();
   const campanasCat = S.cache.campanas || [];
   const campSelecObj = campanasCat.find(c => String(c.campana_id) === String(campanaId));
@@ -16164,6 +16171,7 @@ function calcMargenRecriaCampana_(campanaId, corte) {
 }
 
 function calcMargenTerminacionCampana_(campanaId, corte) {
+  _memoEiTerminacionCampana_ = {}; // v315
   const corteEng = corte || today();
   const campanasCat = S.cache.campanas || [];
   const campanaObj = campanasCat.find(c => String(c.campana_id) === String(campanaId));
