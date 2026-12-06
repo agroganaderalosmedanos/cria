@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_316';
+const APP_VERSION = 'index_consolidado_4_6_155_317';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -13792,9 +13792,27 @@ function buildEngordeComparacion_(rodeosEngTodos, fm) {
   // corral en stock 0 que TODAVÍA no se guardó en Historial sigue apareciendo
   // acá (para no perderlo de vista antes de archivarlo).
   const rodeoIdsEnHistorial_ = new Set(egLotes_().map(l => l.rodeoId));
-  const rodeosEng = rodeosEngTodos.filter(r => egCantIngresada_(r.rodeo_id) > 0 && !rodeoIdsEnHistorial_.has(String(r.rodeo_id)));
+  // v317 -- (Crist, 05/12/2026) los corrales TERMINADOS en la campaña elegida también
+  // se muestran, con su fecha de cierre y los días que estuvieron (los de campañas
+  // anteriores siguen solo en Historial, para que la tabla no crezca para siempre).
+  const nomsCmp = (S.cache.campanas || []).map(c => c.nombre).filter(Boolean).filter(esCampanaValida_).sort((a, b) => b.localeCompare(a));
+  const campNomCmp = S._dashEngCampana || (nomsCmp.includes(campActivaNombre314_()) ? campActivaNombre314_() : nomsCmp[0]) || '';
+  const campObjCmp = (S.cache.campanas || []).find(c => c.nombre === campNomCmp);
+  const desdeCmp = campObjCmp && campObjCmp.fecha_inicio ? String(campObjCmp.fecha_inicio).slice(0, 10) : '';
+  const lotePorRodeo317_ = {};
+  egLotes_().forEach(l => { const fc = String(l.fechaCierre || '').slice(0, 10); if (!lotePorRodeo317_[l.rodeoId] || fc > String(lotePorRodeo317_[l.rodeoId].fechaCierre || '')) lotePorRodeo317_[l.rodeoId] = l; });
+  const terminadoEnCamp317_ = rid => { const l = lotePorRodeo317_[String(rid)]; return !!(l && desdeCmp && String(l.fechaCierre || '').slice(0, 10) >= desdeCmp); };
+  const rodeosEng = rodeosEngTodos.filter(r => egCantIngresada_(r.rodeo_id) > 0 && (!rodeoIdsEnHistorial_.has(String(r.rodeo_id)) || terminadoEnCamp317_(r.rodeo_id)));
   if (!rodeosEng.length) return '<div class="empty-state"><span class="ico">◌</span><div class="msg">Todavía no hay corrales con movimiento para comparar.</div></div>';
-  const rows = rodeosEng.map(r => calcDetalleCorralEng_(r, corteComp, rodeosEngTodos));
+  const rows = rodeosEng.map(r => {
+    const d = calcDetalleCorralEng_(r, corteComp, rodeosEngTodos);
+    const l = rodeoIdsEnHistorial_.has(String(r.rodeo_id)) ? lotePorRodeo317_[String(r.rodeo_id)] : null;
+    d.fechaCierre317 = l ? String(l.fechaCierre || '').slice(0, 10) : '';
+    const ini = String(d.fi || (l && l.fechaApertura) || '').slice(0, 10);
+    const fin = d.fechaCierre317 || corteComp;
+    d.diasCorral317 = ini ? Math.round((new Date(fin + 'T00:00:00') - new Date(ini + 'T00:00:00')) / 86400000) : null;
+    return d;
+  }).sort((a, b) => String(a.fi || '').localeCompare(String(b.fi || '')));
 
   const best = (fn, low=false) => { const vs=rows.map(fn).filter(v=>v!==null&&v>0); if(!vs.length)return null; return low?Math.min(...vs):Math.max(...vs); };
   const tag = (v, b, low=false) => (v!==null&&b!==null&&v===b)?` style="color:var(--green);font-weight:700"`:'' ;
@@ -13819,6 +13837,8 @@ function buildEngordeComparacion_(rodeosEngTodos, fm) {
   h += `<tr class="total-row"><td colspan="${rows.length+1}"><strong>📦 Stock y movimiento</strong></td></tr>`;
   h += row('Animales ingresados', r=>r.cantIng, v=>fn(v,0));
   h += row('Fecha de ingreso', r=>r.fi, v=>fd(v));
+  h += `<tr><td>Fecha de cierre</td>${rows.map(r => `<td class="tc">${r.fechaCierre317 ? '<strong>' + fd(r.fechaCierre317) + '</strong>' : '<span style="color:var(--text3)">en curso</span>'}</td>`).join('')}</tr>`; // v317
+  h += `<tr><td>Días en corral</td>${rows.map(r => `<td class="tc">${r.diasCorral317 !== null ? fn(r.diasCorral317) + ' días' + (r.fechaCierre317 ? '' : ' <span style="font-size:11px;color:var(--text3)">(hasta hoy)</span>') : '—'}</td>`).join('')}</tr>`;
   h += row('Stock actual', r=>r.stk, v=>fn(v,0)+' cab.');
   h += row('Días hasta última pesada', r=>r.dias, v=>v+' días');
   h += row('Kg prom. entrada', r=>r.kgIng, v=>fn(v,0)+' kg');
