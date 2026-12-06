@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_313';
+const APP_VERSION = 'index_consolidado_4_6_155_314';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -518,6 +518,15 @@ function esPorCampo_(v) {
 }
 
 // v301 -- fecha 'AAAA-MM-DD' → 'may 2026' (textos de los dashboards)
+// v314 -- "(activa)" al lado de la campaña activa en los combos de campaña
+function campEsActivaNombre314_(nombre) {
+  const c = (S.cache.campanas || []).find(x => x.nombre === nombre);
+  return !!(c && (c.activa === true || String(c.activa).toUpperCase() === 'TRUE'));
+}
+function campActivaNombre314_() {
+  const c = (S.cache.campanas || []).find(x => x.activa === true || String(x.activa).toUpperCase() === 'TRUE');
+  return c ? c.nombre : '';
+}
 function fdMes301_(f) {
   const m = String(f || '').match(/^(\d{4})-(\d{2})/);
   if (!m) return '—';
@@ -673,7 +682,7 @@ function histCampanaBarHtml_(p, texto) {
     <select style="font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);min-width:130px"
       onchange="S._campHist=S._campHist||{};S._campHist['${p}']=this.value;render()">
       <option value="" ${sel === '' ? 'selected' : ''}>Todas</option>
-      ${histCampanasOrden_().map(c => `<option value="${c.campana_id}" ${String(c.campana_id) === String(sel) ? 'selected' : ''}>${c.nombre}</option>`).join('')}
+      ${histCampanasOrden_().map(c => `<option value="${c.campana_id}" ${String(c.campana_id) === String(sel) ? 'selected' : ''}>${c.nombre}${campEsActivaNombre314_(c.nombre) ? ' (activa)' : ''}</option>`).join('')}
     </select>
     <span style="font-size:11.5px;color:var(--text3)">${texto || 'Filtra el historial de esta pantalla.'}</span>
   </div>`;
@@ -2492,7 +2501,7 @@ function buildIndicesReproduccion() {
         <label style="font-size:13px;font-weight:600;white-space:nowrap">Campaña:</label>
         <select style="font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);min-width:140px"
           onchange="S._dashCampana=this.value;render()">
-          ${campanasCatIR.map(c=>`<option value="${c.campana_id}" ${String(c.campana_id)===String(campSelecIR)?'selected':''}>${c.nombre}</option>`).join('')}
+          ${campanasCatIR.map(c=>`<option value="${c.campana_id}" ${String(c.campana_id)===String(campSelecIR)?'selected':''}>${c.nombre}${campEsActivaNombre314_(c.nombre)?' (activa)':''}</option>`).join('')}
         </select>
       </div>
       <button class="btn btn-primary" onclick="exportarIndicesReproduccionExcel_()" style="font-size:13px">
@@ -3515,7 +3524,7 @@ function buildDashboard() {
       ${campanasCat.length
         ? `<select style="font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);min-width:140px"
             onchange="S._dashCampana=this.value;render()">
-            ${campanasCat.map(c=>`<option value="${c.campana_id}" ${String(c.campana_id)===String(campSelec)?'selected':''}>${c.nombre}${!c.fecha_fin?' (en curso)':''}</option>`).join('')}
+            ${campanasCat.map(c=>`<option value="${c.campana_id}" ${String(c.campana_id)===String(campSelec)?'selected':''}>${c.nombre}${campEsActivaNombre314_(c.nombre)?' (activa)':(!c.fecha_fin?' (en curso)':'')}</option>`).join('')}
           </select>`
         : '<span style="font-size:13px;color:var(--text3)">Sin campañas cargadas — creá una en el catálogo de Campañas</span>'
       }
@@ -6659,7 +6668,7 @@ function buildMortandadAnalisis() {
           if (c) { S._maDesde=c.fecha_inicio||''; S._maHasta=c.fecha_fin||today(); }
           render()">
           <option value="">Todas (usar Desde/Hasta manual)</option>
-          ${campanasAll.map(c=>`<option value="${c.campana_id}" ${String(campanaFiltro)===String(c.campana_id)?'selected':''}>${c.nombre}${!c.fecha_fin?' (en curso)':''}</option>`).join('')}
+          ${campanasAll.map(c=>`<option value="${c.campana_id}" ${String(campanaFiltro)===String(c.campana_id)?'selected':''}>${c.nombre}${campEsActivaNombre314_(c.nombre)?' (activa)':(!c.fecha_fin?' (en curso)':'')}</option>`).join('')}
         </select>
       </div>
       <div class="fg"><label>Campo</label>
@@ -12313,7 +12322,7 @@ function buildEngorde() {
     const campanasCostosSel_ = [...new Set(
       (S.cache.campanas||[]).map(c=>c.nombre).filter(Boolean).filter(esCampanaValida_)
     )].sort((a,b)=>b.localeCompare(a));
-    const campSelecCostosSel_ = S._dashEngCampana || campanasCostosSel_[0] || '';
+    const campSelecCostosSel_ = S._dashEngCampana || (campanasCostosSel_.includes(campActivaNombre314_()) ? campActivaNombre314_() : campanasCostosSel_[0]) || ''; // v314
     const camposCostosSel_ = (S.catalogs && S.catalogs.campos) || [];
     h += `<div style="display:flex;align-items:center;gap:16px;margin-bottom:16px;flex-wrap:wrap">
       <div style="display:flex;align-items:center;gap:8px">
@@ -12321,7 +12330,7 @@ function buildEngorde() {
         ${campanasCostosSel_.length
           ? `<select style="font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);min-width:140px"
               onchange="S._dashEngCampana=this.value;render()">
-              ${campanasCostosSel_.map(c=>`<option value="${c}" ${c===campSelecCostosSel_?'selected':''}>${c}</option>`).join('')}
+              ${campanasCostosSel_.map(c=>`<option value="${c}" ${c===campSelecCostosSel_?'selected':''}>${c}${campEsActivaNombre314_(c)?' (activa)':''}</option>`).join('')}
             </select>`
           : '<span style="font-size:13px;color:var(--text3)">Sin campañas</span>'
         }
@@ -12379,6 +12388,17 @@ function buildEngorde() {
     </div>`;
   }
 
+  // v314 -- Costos de Terminación = pantalla de Alimentación y Veterinaria (la de Cría y Recría)
+  if (page === 'engorde_costos') {
+    const nomsC = (S.cache.campanas || []).map(c => c.nombre).filter(Boolean).filter(esCampanaValida_).sort((a, b) => b.localeCompare(a));
+    const campNomC = S._dashEngCampana || (nomsC.includes(campActivaNombre314_()) ? campActivaNombre314_() : nomsC[0]) || '';
+    const campObjC = (S.cache.campanas || []).find(c => c.nombre === campNomC);
+    if (!campObjC) return h + '<div class="empty-state"><span class="ico">◌</span><div class="msg">Elegí una campaña.</div></div>';
+    const campoC = S._dashEngCampo || '';
+    const idsC = new Set(rodeosEng.filter(r => !campoC || String(r.campo_id) === String(campoC)).map(r => String(r.rodeo_id)));
+    const activaC = campObjC.activa === true || String(campObjC.activa).toUpperCase() === 'TRUE';
+    return h + buildCostosInsumos301_({ campSelec: campObjC.campana_id, campSelecObj: campObjC, esActiva: activaC, corte: S._corteEng || today(), campoSel: campoC, moneda, actFija: 'engorde', rodeosSet: idsC });
+  }
   if (page === 'engorde') h += buildEngordeDashboard_(rodeosEng, fm);
   // engorde_costos ya no llama a buildEngordeDashboard_ — mostraba el mismo
   // panel de Ingresos/Egresos/Margen que Dashboard, redundante ahí. Costos
@@ -12409,7 +12429,7 @@ function buildEngorde() {
     const campanasDet_ = [...new Set(
       (S.cache.campanas||[]).map(c=>c.nombre).filter(Boolean).filter(esCampanaValida_)
     )].sort((a,b)=>b.localeCompare(a));
-    const campSelecDet_ = S._dashEngCampana || campanasDet_[0] || '';
+    const campSelecDet_ = S._dashEngCampana || (campanasDet_.includes(campActivaNombre314_()) ? campActivaNombre314_() : campanasDet_[0]) || ''; // v314
     const campanaCatalogDet_ = (S.cache.campanas||[]).find(c => c.nombre === campSelecDet_);
     const esCampanaActivaDet_ = !!(campanaCatalogDet_ && (campanaCatalogDet_.activa===true || String(campanaCatalogDet_.activa).toUpperCase()==='TRUE'));
     const filtroCampanaDet_ = (fecha, campanaId) => {
@@ -12520,7 +12540,7 @@ function buildEngorde() {
           <td class="tr" style="color:var(--green-text);font-size:15px">${fm(totVent)}</td></tr>`;
         h += `</tbody></table></div></div>`;
       }
-    } else if (page === 'engorde') {
+    } else if (page === 'engorde_resumen_viejo') { // v314 -- los resúmenes por producto se sacaron del Dashboard (están en Costos)
       // ── Resumen de Ventas por categoría de corral — reemplaza el detalle
       // línea por línea (que se movió a Costos), mismo patrón que Cría/Recría.
       if (ventasEng.length) {
@@ -12627,7 +12647,18 @@ function buildEngorde() {
     // 7) Mortandad — al final (solo Dashboard, no se repite en Costos)
     const mortandadEngFilt = (S.cache.mortandad || []).filter(m => rodeosEngIdsLocal.has(String(m.rodeo_id)) && filtroCampanaDet_(m.fecha, m.campana_id));
     const mortEngTotal = mortandadEngFilt.reduce((s, m) => s + (Number(m.cantidad) || 1), 0);
-    if (page === 'engorde' && mortEngTotal > 0) {
+    if (page === 'engorde' && mortEngTotal > 0) { // v314 -- una sola línea, como Cría y Recría
+      const porRodTm = {};
+      mortandadEngFilt.forEach(m => { const k = rodeoNombre(m.rodeo_id); porRodTm[k] = (porRodTm[k] || 0) + (Number(m.cantidad) || 1); });
+      h += `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--bg2);border-radius:8px;margin-bottom:16px;flex-wrap:wrap;gap:8px">
+        <div style="font-size:13px;color:var(--text2)">💀 <strong>${fn(mortEngTotal)}</strong> muerte${mortEngTotal===1?'':'s'} en Terminación
+          <span style="font-size:12px;color:var(--text3)">(${Object.entries(porRodTm).sort((a,b)=>b[1]-a[1]).map(([k,v])=>k+' '+fn(v)).join(' · ')})</span>
+          <span style="font-size:11px;color:var(--text3);margin-left:6px">— ya restadas del stock al cierre</span>
+        </div>
+        <button class="btn btn-ghost btn-sm" onclick="goto('mortandad')">☠ Ver en Mortandad</button>
+      </div>`;
+    }
+    if (false) { // v314 -- panel rojo viejo de mortandad
       const mortEngPorRodeo = {};
       mortandadEngFilt.forEach(m => { mortEngPorRodeo[m.rodeo_id] = (mortEngPorRodeo[m.rodeo_id] || 0) + (Number(m.cantidad) || 1); });
       h += `<div class="panel" style="border:2px solid var(--red);background:rgba(200,50,50,0.06);margin-bottom:16px">
@@ -12665,6 +12696,86 @@ function egDiasEngorde_(rodeoId) {
   return Math.floor((new Date(today()) - new Date(fechaEntrada)) / 86400000);
 }
 
+// v314 -- Terminación: abre la pestaña Costos (Alimentación / Veterinaria)
+function tmIrCostos314_(tipo) {
+  S._ciTipo = tipo || 'Alimentación';
+  S._ciAbiertos = {};
+  goto('engorde_costos');
+}
+// v314 -- valor de un traslado de hacienda (mismo criterio que los totales del Dashboard de Terminación)
+function valorTrasladoTm314_(m, rodeos) {
+  const cant = Number(m.cantidad) || 0, pc = Number(m.precio_cabeza) || 0, pk = Number(m.precio_kg) || 0, peso = Number(m.peso_prom_kg) || 0;
+  if (pc > 0) return { total: cant * pc, peso, precio: '$ ' + fn(pc) + '/cab.' };
+  if (pk && peso) return { total: cant * peso * pk, peso, precio: '$ ' + fn(pk) + '/kg' };
+  const pz = (S.cache.pesadas || []).filter(p => String(p.rodeo_id) === String(m.rodeo_origen_id) && String(p.fecha) <= String(m.fecha)).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+  const pesoO = pz[0] ? Number(pz[0].peso_prom_kg) || 0 : 0;
+  const ro = rodeos.find(r => String(r.rodeo_id) === String(m.rodeo_origen_id));
+  return { total: valorizarRodeo_(ro || { categoria: 'novillo' }, cant, pesoO), peso: pesoO, precio: '⚠ valor del mes' };
+}
+function buildDetallesHaciendaTm314_(d) {
+  const { cesionesRec, cesionesRecTrasla, cesionesInternas, comprasEng, ventasEng, rodeos, moneda } = d;
+  const fmm = (v, f) => fnMoneda_(convertirAMoneda_(v, f, moneda), moneda);
+  let h = '';
+  // Cesiones de Recría
+  if (cesionesRec.length || cesionesRecTrasla.length) {
+    const filas = cesionesRecTrasla.map(m => { const v = valorTrasladoTm314_(m, rodeos); return { fecha: m.fecha, or: rodeoNombre(m.rodeo_origen_id), de: rodeoNombre(m.rodeo_destino_id), cant: Number(m.cantidad) || 0, peso: v.peso, precio: v.precio, total: v.total }; })
+      .concat(cesionesRec.map(e => { const c = Number(e.cant_animales) || 0, pc = Number(e.precio_cabeza_cesion) || 0, pk = Number(e.precio_kg_cesion) || 0, pz = Number(e.peso_prom_kg) || 0;
+        return { fecha: e.fecha, or: rodeoNombre(e.rodeo_id), de: rodeoNombre(e.rodeo_destino_id), cant: c, peso: pz, precio: pc > 0 ? '$ ' + fn(pc) + '/cab.' : (pk ? '$ ' + fn(pk) + '/kg' : '⚠ sin precio'), total: pc > 0 ? c * pc : c * pz * pk }; }))
+      .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+    h += `<details class="panel dash-det" ${dashDetAttrs_('tm-cesrec')}>
+      <summary class="panel-title"><span><span class="dd-flecha">▸</span>⬇ Cesiones de Recría · ${fn(filas.length)} · ${fnMoneda_(d.totalCesiones, moneda)}</span></summary>
+      <div style="font-size:12px;margin:2px 0 8px"><a href="javascript:void(0)" onclick="goto('cesiones_recria')">Corregir en Cesiones a Terminación ↗</a></div>
+      <div class="tw"><table class="dt"><thead><tr><th>Fecha</th><th>Rodeo origen</th><th>Corral destino</th><th class="tc">Cab.</th><th class="tc">Kg prom.</th><th class="tr">Precio</th><th class="tr">Total</th></tr></thead><tbody>
+      ${filas.map(f => `<tr><td>${fd(f.fecha)}</td><td><strong>${f.or}</strong></td><td>${f.de}</td><td class="tc">${fn(f.cant)}</td><td class="tc">${f.peso ? fn(f.peso) + ' kg' : '—'}</td><td class="tr">${f.precio}</td><td class="tr"><strong>${fmm(f.total, f.fecha)}</strong></td></tr>`).join('')}
+      <tr style="background:var(--bg2);font-weight:800"><td colspan="6" class="tr">TOTAL cesiones de Recría</td><td class="tr">${fnMoneda_(d.totalCesiones, moneda)}</td></tr>
+      </tbody></table></div></details>`;
+  }
+  // Cesión interna
+  if (cesionesInternas.length && d.totalCesionInterna > 0) {
+    h += `<details class="panel dash-det" ${dashDetAttrs_('tm-cesint')}>
+      <summary class="panel-title"><span><span class="dd-flecha">▸</span>🔄 Cesión interna entre corrales · ${fn(cesionesInternas.length)} · ${fnMoneda_(d.totalCesionInterna, moneda)}</span></summary>
+      <div style="font-size:12px;color:var(--text3);margin:2px 0 8px">Está en Ingresos y en Egresos por el mismo monto: no cambia el margen.</div>
+      <div class="tw"><table class="dt"><thead><tr><th>Fecha</th><th>Corral origen</th><th>Corral destino</th><th class="tc">Cab.</th><th class="tc">Kg prom.</th><th class="tr">Precio</th><th class="tr">Total</th></tr></thead><tbody>
+      ${cesionesInternas.slice().sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).map(m => { const v = valorTrasladoTm314_(m, rodeos); return `<tr><td>${fd(m.fecha)}</td><td><strong>${rodeoNombre(m.rodeo_origen_id)}</strong></td><td>${rodeoNombre(m.rodeo_destino_id)}</td><td class="tc">${fn(m.cantidad)}</td><td class="tc">${v.peso ? fn(v.peso) + ' kg' : '—'}</td><td class="tr">${v.precio}</td><td class="tr"><strong>${fmm(v.total, m.fecha)}</strong></td></tr>`; }).join('')}
+      </tbody></table></div></details>`;
+  }
+  // Compras
+  if (comprasEng.length) {
+    h += `<details class="panel dash-det" ${dashDetAttrs_('tm-compras')}>
+      <summary class="panel-title"><span><span class="dd-flecha">▸</span>🛒 Compras de hacienda · ${fn(comprasEng.length)} · ${fnMoneda_(d.totalCompras, moneda)}</span></summary>
+      <div style="font-size:12px;margin:2px 0 8px"><a href="javascript:void(0)" onclick="goto('compras_hacienda')">Corregir en Compras de Hacienda ↗</a></div>
+      <div class="tw"><table class="dt"><thead><tr><th>Fecha</th><th>Categoría</th><th>Rodeo destino</th><th class="tc">Cab.</th><th class="tr">Precio/cab.</th><th class="tr">Total</th><th>Vendedor</th></tr></thead><tbody>
+      ${comprasEng.slice().sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))).map(c => `<tr><td>${fd(c.fecha)}</td><td>${c.categoria || '—'}</td><td>${c.rodeo_id ? rodeoNombre(c.rodeo_id) : '—'}</td><td class="tc">${fn(c.cantidad)}</td><td class="tr">$ ${fn(c.precio_cabeza)}</td><td class="tr"><strong>${fmm(Number(c.importe_total) || 0, c.fecha)}</strong></td><td>${c.vendedor || '—'}</td></tr>`).join('')}
+      </tbody></table></div></details>`;
+  }
+  // Ventas (resumen por categoría + venta por venta con ✎)
+  if (ventasEng.length) {
+    const porCat = {};
+    ventasEng.forEach(v => {
+      const cat = (rodeos.find(r => String(r.rodeo_id) === String(v.rodeo_id)) || {}).categoria || 'sin categoría';
+      const tot = Number(v.importe_liq) || (Number(v.precio_pactado) * (Number(v.peso_campo_kg) || Number(v.cant_animales))) || 0;
+      const q = porCat[cat] || (porCat[cat] = { n: 0, cab: 0, kg: 0, total: 0 });
+      q.n++; q.cab += Number(v.cant_animales) || 0; q.kg += Number(v.peso_campo_kg) || 0; q.total += convertirAMoneda_(tot, v.fecha_salida, moneda);
+    });
+    h += `<details class="panel dash-det" ${dashDetAttrs_('tm-ventas')}>
+      <summary class="panel-title"><span><span class="dd-flecha">▸</span>💰 Ventas · ${fn(ventasEng.length)} ventas · ${fnMoneda_(d.totalVentas, moneda)}</span></summary>
+      <div style="font-size:12px;margin:2px 0 8px">✎ en cada venta para corregirla acá, o <a href="javascript:void(0)" onclick="goto('ventas')">ir a Ventas ↗</a></div>
+      <div style="font-size:12px;font-weight:700;color:var(--text2);margin:4px 0">Resumen por categoría</div>
+      <div class="tw"><table class="dt"><thead><tr><th>Categoría</th><th class="tc">Ventas</th><th class="tc">Cab.</th><th class="tr">Kg campo</th><th class="tr">Total</th></tr></thead><tbody>
+      ${Object.keys(porCat).sort().map(k => { const q = porCat[k]; return `<tr><td><strong>${k.charAt(0).toUpperCase() + k.slice(1)}</strong></td><td class="tc">${fn(q.n)}</td><td class="tc">${fn(q.cab)}</td><td class="tr">${q.kg ? fn(q.kg) + ' kg' : '—'}</td><td class="tr"><strong>${fnMoneda_(q.total, moneda)}</strong></td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div style="font-size:12px;font-weight:700;color:var(--text2);margin:12px 0 4px">Venta por venta</div>
+      <div class="tw"><table class="dt"><thead><tr><th>Fecha</th><th>Corral</th><th class="tc">Cab.</th><th class="tr">Kg campo</th><th class="tr">Precio pactado</th><th class="tr">Importe liq.</th><th class="tr">Precio ($/cab.)</th><th class="tr">Total</th><th></th></tr></thead><tbody>
+      ${ventasEng.slice().sort((a, b) => String(a.fecha_salida || '').localeCompare(String(b.fecha_salida || ''))).map(v => {
+        const cant = Number(v.cant_animales) || 0, kg = Number(v.peso_campo_kg) || 0, pp = Number(v.precio_pactado) || 0, il = Number(v.importe_liq) || 0;
+        const tot = il || (pp * (kg || cant)) || 0, totC = convertirAMoneda_(tot, v.fecha_salida, moneda);
+        return `<tr${!il ? ' style="background:rgba(200,150,40,0.04)"' : ''}><td>${fd(v.fecha_salida)}</td><td><strong>${rodeoNombre(v.rodeo_id)}</strong></td><td class="tc">${fn(cant)}</td><td class="tr">${kg ? fn(kg) + ' kg' : '—'}</td><td class="tr">${pp ? '$ ' + fn(pp) + '/kg' : '—'}</td><td class="tr">${il ? fmm(il, v.fecha_salida) : '<span style="color:var(--gold-text);font-size:11px">pendiente</span>'}</td><td class="tr">${cant && tot ? fnMoneda_(totC / cant, moneda) : '—'}</td><td class="tr"><strong>${tot ? fnMoneda_(totC, moneda) : '—'}</strong></td><td class="tc"><button class="btn btn-ghost btn-sm" title="Editar esta venta" onclick="openEditModal('ventas','venta_id','${v.venta_id}')">✎</button></td></tr>`;
+      }).join('')}
+      <tr style="background:var(--bg2);font-weight:800"><td colspan="7" class="tr">TOTAL ventas</td><td class="tr">${fnMoneda_(d.totalVentas, moneda)}</td><td></td></tr>
+      </tbody></table></div></details>`;
+  }
+  return h;
+}
 function buildEngordeDashboard_(rodeosEng, fm) {
   if (!rodeosEng.length) return '<div class="empty-state"><span class="ico">◌</span><div class="msg">No hay corrales de Engorde. Creá rodeos con actividad "Engorde" en la hoja Rodeos.</div></div>';
   const moneda = S.engordeMoneda || 'ARS';
@@ -12678,7 +12789,7 @@ function buildEngordeDashboard_(rodeosEng, fm) {
   const campanas = [...new Set(
     (S.cache.campanas||[]).map(c=>c.nombre).filter(Boolean).filter(esCampanaValida_)
   )].sort((a,b)=>b.localeCompare(a));
-  const campSelec = S._dashEngCampana || campanas[0] || '';
+  const campSelec = S._dashEngCampana || (campanas.includes(campActivaNombre314_()) ? campActivaNombre314_() : campanas[0]) || ''; // v314 -- por defecto la activa
   const campSelecField = S._dashEngCampo || '';
   const campos = (S.catalogs && S.catalogs.campos) || [];
   const rodeos = (S.catalogs && S.catalogs.rodeos) || [];
@@ -12692,7 +12803,7 @@ function buildEngordeDashboard_(rodeosEng, fm) {
       ${campanas.length
         ? `<select style="font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text);min-width:140px"
             onchange="S._dashEngCampana=this.value;render()">
-            ${campanas.map(c=>`<option value="${c}" ${c===campSelec?'selected':''}>${c}</option>`).join('')}
+            ${campanas.map(c=>`<option value="${c}" ${c===campSelec?'selected':''}>${c}${campEsActivaNombre314_(c)?' (activa)':''}</option>`).join('')}
           </select>`
         : '<span style="font-size:13px;color:var(--text3)">Sin campañas</span>'
       }
@@ -12986,13 +13097,12 @@ function buildEngordeDashboard_(rodeosEng, fm) {
     const cat = (prodPorId[pid]?.categoria||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
     const row = {fecha:c.fecha, prod:prodPorId[pid]?.nombre||'—', cant:Number(c.cantidad)||0, rodeo:rodeoNombre(c.rodeo_id), costo:importe};
     if (cat.includes('veterin')||cat.includes('sanid')) { totalVeter+=importe; totalVeterARS+=importeARS; detalleVetEng.push(row); }
-    else if (cat.includes('aliment'))                   {
+    else                                                { // v314 -- todo lo que no es veterinaria es Alimentación (como Cría y Recría; antes había "Otros insumos")
       totalAlim+=importe;  totalAlimARS+=importeARS;  detalleAlimEng.push(row);
       if (!resumenAlimentos[pid]) resumenAlimentos[pid] = { nombre: prodPorId[pid]?.nombre||'Producto '+pid, unidad: prodPorId[pid]?.unidad||'', cantidad: 0, costo: 0 };
       resumenAlimentos[pid].cantidad += Number(c.cantidad)||0;
       resumenAlimentos[pid].costo    += importe;
     }
-    else                                                { totalOtros+=importe; totalOtrosARS+=importeARS; detalleOtrosEng.push(row); }
   });
 
   // Sueldos (filtrado por campo si corresponde, y por el RANGO real de la
@@ -13087,8 +13197,7 @@ function buildEngordeDashboard_(rodeosEng, fm) {
     const importeUSD = convertirAMoneda_(importeARS, c.fecha, 'USD');
     const cat = (prodPorId[pid]?.categoria||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
     if (cat.includes('veterin')||cat.includes('sanid')) totalVeterUSD+=importeUSD;
-    else if (cat.includes('aliment')) totalAlimUSD+=importeUSD;
-    else totalOtrosUSD+=importeUSD;
+    else totalAlimUSD+=importeUSD; // v314
   });
   const totalSueldosEngUSD = sueldoTotalActividad_('engorde', s =>
     (!campSelecField || String(s.campo_id)===String(campSelecField)) &&
@@ -13141,21 +13250,22 @@ function buildEngordeDashboard_(rodeosEng, fm) {
   // ── RENDER ECONÓMICO ────────────────────────────────────────────────
   const campoLabel = campSelecField ? ' · ' + campoNombre(campSelecField) : '';
 
+  // v314 -- Dashboard de Terminación como el de Cría y Recría (Crist, 05/12/2026)
   h += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
     <!-- INGRESOS -->
     <div class="panel" style="margin-bottom:0">
       <div class="panel-title" style="color:var(--green-text)">📈 Ingresos — ${campSelec}${campoLabel}</div>
       <div style="display:flex;flex-direction:column;gap:8px">
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
-          <div><div style="font-weight:600">💰 Ventas de hacienda</div><div style="font-size:11px;color:var(--text3)">${ventasEng.length} ventas liquidadas</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('tm-ventas')" title="Ver el detalle">
+          <div><div style="font-weight:600">💰 Ventas de hacienda</div><div style="font-size:11px;color:var(--text3)">${ventasEng.length} venta${ventasEng.length===1?'':'s'} · ver detalle ▾</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--green)">${fnMoneda_(totalVentas,moneda)}</div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0">
-          <div><div style="font-weight:600">📦 Existencia Final (EF)</div><div style="font-size:11px;color:var(--text3)">${stockDetalleRows.length} corrales</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;" class="dash-linea" onclick="dashAbrirDetalle_('tm-ef')" title="Ver el detalle">
+          <div><div style="font-weight:600">📦 Existencia Final (EF)</div><div style="font-size:11px;color:var(--text3)">${stockDetalleRows.length} corrales · ${fn(stockDetalleRows.reduce((a,r)=>a+r.stock,0))} cab. · ver detalle ▾</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--green)">${fnMoneda_(stockValEng, moneda)}</div>
         </div>
-        ${totalCesionInterna>0?`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--border)">
-          <div><div style="font-weight:600">🔄 Cesión interna (entre corrales propios)</div><div style="font-size:11px;color:var(--text3)">${cesionesInternas.length} traslados — se cancela con el mismo monto en Egresos, no afecta el margen</div></div>
+        ${totalCesionInterna>0?`        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('tm-cesint')" title="Ver el detalle">
+          <div><div style="font-weight:600">🔄 Cesión interna (entre corrales propios)</div><div style="font-size:11px;color:var(--text3)">${cesionesInternas.length} traslados — se cancela con el mismo monto en Egresos · ver detalle ▾</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--green)">${fnMoneda_(totalCesionInterna,moneda)}</div>
         </div>`:''}
         <div style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:var(--green-bg);border-radius:8px;margin-top:4px">
@@ -13168,40 +13278,36 @@ function buildEngordeDashboard_(rodeosEng, fm) {
     <div class="panel" style="margin-bottom:0">
       <div class="panel-title" style="color:var(--clay-text)">📉 Egresos — ${campSelec}${campoLabel}</div>
       <div style="display:flex;flex-direction:column;gap:8px">
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
-          <div><div style="font-weight:600">🐄 Existencia Inicial (EI)</div><div style="font-size:11px;color:var(--text3)">${eiHeredadoDetalleTerm_.length} heredados + ${propiosEITerm_.length} propios de esta campaña</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('tm-ei')" title="Ver el detalle">
+          <div><div style="font-weight:600">🐄 Existencia Inicial (EI)</div><div style="font-size:11px;color:var(--text3)">${fn(eiCabEng)} cab. · ver detalle ▾</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--clay)">${fnMoneda_(totalSaldoIni,moneda)}</div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
-          <div><div style="font-weight:600">🔄 Cesiones de Recría</div><div style="font-size:11px;color:var(--text3)">${cesionesRec.length + cesionesRecTrasla.length} cesiones desde Recría</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('tm-cesrec')" title="Ver el detalle">
+          <div><div style="font-weight:600">🔄 Cesiones de Recría</div><div style="font-size:11px;color:var(--text3)">${cesionesRec.length + cesionesRecTrasla.length} cesiones desde Recría · ver detalle ▾</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--clay)">${fnMoneda_(totalCesiones,moneda)}</div>
         </div>
-        ${totalCesionInterna>0?`<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
-          <div><div style="font-weight:600">🔄 Cesión interna recibida (de otro corral propio)</div><div style="font-size:11px;color:var(--text3)">${cesionesInternas.length} traslados — mismo monto que "Cesión interna" de Ingresos, no afecta el margen</div></div>
+        ${totalCesionInterna>0?`        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('tm-cesint')" title="Ver el detalle">
+          <div><div style="font-weight:600">🔄 Cesión interna recibida (de otro corral propio)</div><div style="font-size:11px;color:var(--text3)">mismo monto que "Cesión interna" de Ingresos · ver detalle ▾</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--clay)">${fnMoneda_(totalCesionInterna,moneda)}</div>
         </div>`:''}
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
-          <div><div style="font-weight:600">🛒 Compras de hacienda</div><div style="font-size:11px;color:var(--text3)">${comprasEng.length} compras campaña</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('tm-compras')" title="Ver el detalle">
+          <div><div style="font-weight:600">🛒 Compras de hacienda</div><div style="font-size:11px;color:var(--text3)">${comprasEng.length} compras campaña · ver detalle ▾</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--clay)">${fnMoneda_(totalCompras,moneda)}</div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
-          <div><div style="font-weight:600">🌾 Alimentación</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="tmIrCostos314_('Alimentación')" title="Ver el detalle">
+          <div><div style="font-weight:600">🌾 Alimentación</div><div style="font-size:11px;color:var(--text3)">${consumos.length - detalleVetEng.length} consumos · abrir pantalla ↗</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--clay)">${totalAlim>0?fnMoneda_(totalAlim,moneda):'—'}</div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
-          <div><div style="font-weight:600">💉 Veterinaria</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="tmIrCostos314_('Veterinaria')" title="Ver el detalle">
+          <div><div style="font-weight:600">💉 Veterinaria</div><div style="font-size:11px;color:var(--text3)">${detalleVetEng.length} consumos · abrir pantalla ↗</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--clay)">${totalVeter>0?fnMoneda_(totalVeter,moneda):'—'}</div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
-          <div><div style="font-weight:600">📦 Otros insumos</div></div>
-          <div style="font-size:18px;font-weight:700;color:var(--clay)">${totalOtros>0?fnMoneda_(totalOtros,moneda):'—'}</div>
-        </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
-          <div><div style="font-weight:600">👤 Sueldos Engorde</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="S._sdTab='sueldos';goto('sueldos')" title="Ver el detalle">
+          <div><div style="font-weight:600">👤 Sueldos Terminación</div><div style="font-size:11px;color:var(--text3)">× % Terminación de cada campo · abrir Sueldos ↗</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--clay)">${fnMoneda_(totalSueldosEng,moneda)}</div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)">
-          <div><div style="font-weight:600">🩺 Honorarios veterinarios</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;" class="dash-linea" onclick="S._sdTab='honorarios';goto('sueldos')" title="Ver el detalle">
+          <div><div style="font-weight:600">🩺 Honorarios veterinarios</div><div style="font-size:11px;color:var(--text3)">facturas del veterinario, parte de Terminación · abrir Sueldos ↗</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--clay)">${fnMoneda_(totalSueldosEng_hv,moneda)}</div>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:var(--clay-bg);border-radius:8px;margin-top:4px">
@@ -13226,28 +13332,14 @@ function buildEngordeDashboard_(rodeosEng, fm) {
   // conjunto de registros que arma el total de "🌾 Alimentación" de arriba),
   // mostrando la cantidad total consumida en la unidad propia de cada insumo
   // (ej: 340 fardos de alfalfa, 1.200 kg de maíz, 45 días de silo, etc.).
-  const listaAlimentos = Object.values(resumenAlimentos).sort((a,b)=>b.costo-a.costo);
-  if (listaAlimentos.length) {
-    h += `<div class="panel">
-      <div class="panel-title">🌾 Alimentos consumidos — ${campSelec}${campoLabel}</div>
-      <div style="font-size:11px;color:var(--text3);margin-bottom:10px">Total acumulado hasta ${fd(corteEng)} · ${consumos.filter(c=>{const cat=(prodPorId[String(c.producto_id)]?.categoria||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');return cat.includes('aliment');}).length} registros de consumo</div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px">
-        ${listaAlimentos.map(a => `
-          <div style="background:var(--bg2);border-radius:9px;padding:12px 14px">
-            <div style="font-weight:600;font-size:13px;margin-bottom:4px">${a.nombre}</div>
-            <div style="font-size:20px;font-weight:800;color:var(--gold-text)">${fn(a.cantidad)} <span style="font-size:12px;font-weight:600;color:var(--text2)">${a.unidad||''}</span></div>
-            <div style="font-size:11px;color:var(--text3);margin-top:2px">${fnMoneda_(a.costo,moneda)}${totalAlim>0?' · '+fn(a.costo/totalAlim*100,1)+'% del total':''}</div>
-          </div>`).join('')}
-      </div>
-    </div>`;
-  }
+  // v314 -- "Alimentos consumidos" se sacó: está en 💲 Costos (ver por Producto)
 
   // ── EXISTENCIA INICIAL ─────────────────────────────────────────────
   // Heredada del cierre de la campaña anterior + Saldos Iniciales propios de
   // esta campaña — mismo desglose de dos tablas que ya usan Cría y Recría.
   if (eiHeredadoDetalleTerm_.length || propiosEITerm_.length) {
-    h += `<div class="panel">
-      <div class="panel-title">📥 Existencia Inicial — ${campanaCatalogEng_?campanaCatalogEng_.nombre:campSelec}</div>`;
+    h += `<details class="panel dash-det" ${dashDetAttrs_('tm-ei')}>
+      <summary class="panel-title"><span><span class="dd-flecha">▸</span>📥 Existencia Inicial (EI) — por corral · ${fn(eiCabEng)} cab. · ${fnMoneda_(totalSaldoIni,moneda)}</span></summary>`; // v314
     if (eiHeredadoDetalleTerm_.length) {
       h += `<p class="helper-text">Heredada del cierre de la campaña anterior (calculada, no es un Movimiento cargado) — valorizada al precio vigente al ${fd(campAnteriorTerm_.fecha_fin)}:</p>
         <div class="tw"><table class="dt"><thead><tr>
@@ -13301,13 +13393,13 @@ function buildEngordeDashboard_(rodeosEng, fm) {
     }
     h += `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-weight:800">
       <span>TOTAL EI</span><span>${fnMoneda_(totalSaldoIni,moneda)}</span>
-    </div></div>`;
+    </div></details>`;
   }
 
   // ── EXISTENCIA FINAL ───────────────────────────────────────────────
   if (stockDetalleRows.length) {
-    h += `<div class="panel">
-      <div class="panel-title">📦 Existencia Final (EF) — ${campanaCatalogEng_?campanaCatalogEng_.nombre:campSelec}</div>
+    h += `<details class="panel dash-det" ${dashDetAttrs_('tm-ef')}>
+      <summary class="panel-title"><span><span class="dd-flecha">▸</span>📦 Existencia Final (EF) — por corral · ${fn(stockDetalleRows.reduce((a,r)=>a+r.stock,0))} cab. · ${fnMoneda_(stockValEng, moneda)}</span></summary>
       <p class="helper-text">Valorizada al ${esCampanaActivaEng_?'precio vigente a la fecha de corte ('+fd(fechaValorEFTerm_)+')':'precio vigente al cierre de la campaña ('+fd(fechaValorEFTerm_)+')'}.</p>
       <div class="tw"><table class="dt"><thead><tr>
         <th>Rodeo</th><th>Campo</th><th>Categoría</th>
@@ -13328,15 +13420,13 @@ function buildEngordeDashboard_(rodeosEng, fm) {
     h += `<tr class="total-row"><td colspan="3"><strong>Total</strong></td>
       <td class="tc"><strong>${fn(stockDetalleRows.reduce((s,r)=>s+r.stock,0))} cab.</strong></td>
       <td></td><td></td><td class="tr"><strong>${fnMoneda_(stockValEng, moneda)}</strong></td></tr>`;
-    h += '</tbody></table></div></div>';
+    h += '</tbody></table></div></details>';
   }
+  h += buildDetallesHaciendaTm314_({ cesionesRec, cesionesRecTrasla, cesionesInternas, comprasEng, ventasEng, rodeos, moneda, totalCesiones, totalCesionInterna, totalCompras, totalVentas }); // v314
 
   // ── Conciliación de Existencia (cabezas) — control cruzado EI/EF ────────
-  h += buildConciliacionCabezas_('Terminación', {
-    ei: eiCabEng, compras: clasEng.compras, cesionesRecibidas: clasEng.cesionesRecibidas,
-    nacimientos: 0, cesionesEnviadas: clasEng.cesionesEnviadas,
-    ventas: ventasCabEng, mortandad: mortCabEng,
-  }, efCabEng);
+  // v314 -- se sacó el panel de conciliación total (Crist). La de por corral
+  // queda solo como alarma: aparece cuando las cabezas no cierran.
 
   // ── Conciliación POR CORRAL — para encontrar en qué corral puntual está el
   // desvío cuando el total no cierra. A diferencia del panel de arriba (que
@@ -16658,7 +16748,7 @@ function buildMargenBruto() {
         <label>Campaña <span style="font-size:11px;color:var(--text3)">(Cría + Recría + Terminación)</span></label>
         ${campanasCatMB.length
           ? `<select style="max-width:240px" onchange="S._mbCampana=this.value;render()">
-              ${campanasCatMB.map(c=>`<option value="${c.campana_id}" ${String(c.campana_id)===String(campSelecMB)?'selected':''}>${c.nombre}${!c.fecha_fin?' (en curso)':''}</option>`).join('')}
+              ${campanasCatMB.map(c=>`<option value="${c.campana_id}" ${String(c.campana_id)===String(campSelecMB)?'selected':''}>${c.nombre}${campEsActivaNombre314_(c.nombre)?' (activa)':(!c.fecha_fin?' (en curso)':'')}</option>`).join('')}
             </select>`
           : '<span style="font-size:13px;color:var(--text3)">Sin campañas cargadas</span>'
         }
@@ -26174,7 +26264,7 @@ function openEditModal(entity, idCol, id) {
     } else if (type === 'campana') {
       const campanasL = (S.cache.campanas || []).slice().sort((a,b)=>String(b.fecha_inicio||'').localeCompare(String(a.fecha_inicio||'')));
       fieldsHtml += `<div class="fg"><label>${labelText}</label>
-        <select id="${fid}"><option value="">— Sin campaña —</option>${campanasL.map(c => `<option value="${c.campana_id}" ${String(c.campana_id)===String(item[k])?'selected':''}>${c.nombre}${!c.fecha_fin?' (en curso)':''}</option>`).join('')}</select></div>`;
+        <select id="${fid}"><option value="">— Sin campaña —</option>${campanasL.map(c => `<option value="${c.campana_id}" ${String(c.campana_id)===String(item[k])?'selected':''}>${c.nombre}${campEsActivaNombre314_(c.nombre)?' (activa)':(!c.fecha_fin?' (en curso)':'')}</option>`).join('')}</select></div>`;
     } else if (type === 'boolean') {
       const esTrue = esPorCampo_(item[k]);
       fieldsHtml += `<div class="fg"><label>${labelText}</label>
