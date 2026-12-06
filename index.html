@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_312';
+const APP_VERSION = 'index_consolidado_4_6_155_313';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -312,6 +312,14 @@ async function apiCall(action, opts = {}) {
     const res = await fetch(url, fetchOpts);
     const json = await res.json();
     if (!json.ok) throw new Error(json.error || 'Error desconocido');
+    // v313 -- aviso: se tocó un dato de una campaña cerrada
+    try {
+      if ((action === 'create' || action === 'update') && opts.body && opts.body.data && opts.body.entity !== 'cierres_campana') {
+        const d = opts.body.data;
+        const cc = campanaCerradaDeFecha_(d.fecha || d.fecha_salida || '', d.campana_id || '');
+        if (cc) setTimeout(() => toast('⚠ Ese dato es de la campaña ' + cc.nombre + ', que está CERRADA: no cambia su cierre. Si es una corrección, reabrila en Campañas y volvé a cerrarla.', 'err'), 1200);
+      }
+    } catch (e) {}
     S.syncStatus = 'ok';
     renderSyncDot();
     return json.data;
@@ -441,7 +449,62 @@ function trasladoNoRestaPrenadas_(m, idxAbortosCaravana) {
 }
 // Último peso promedio registrado de un rodeo, respetando la fecha de corte
 // (no usa pesadas posteriores al corte, para no adelantar información).
+// ═══════════════════════════════════════════════════════════════════════
+// v313 -- CIERRE DE CAMPAÑA (Crist, 05/12/2026). Al cerrar una campaña se guarda
+// (hoja "Cierres Campaña", una fila por actividad) la existencia final rodeo por
+// rodeo: cabezas, kg promedio, valor y método. Desde ahí, la EF de esa campaña y
+// la EI de la siguiente se leen del cierre guardado y NO se recalculan con
+// precios, pesadas o movimientos cargados después. "Reabrir" borra el cierre.
+// ═══════════════════════════════════════════════════════════════════════
+let _cierreIgnorar_ = null;              // campaña a ignorar (para comparar el cierre contra el cálculo de hoy)
+let _memoCierreSrc_ = null, _memoCierreMap_ = null;
+function cierreMapa_() {
+  const src = S.cache.cierres_campana || [];
+  if (_memoCierreSrc_ === src && _memoCierreMap_) return _memoCierreMap_;
+  const map = {};
+  src.forEach(f => {
+    let det = {};
+    try { det = JSON.parse(f.detalle || '{}'); } catch (e) { det = {}; }
+    const k = String(f.campana_id);
+    (map[k] = map[k] || {})[String(f.actividad)] = { fila: f, rodeos: det.rodeos || {} };
+  });
+  _memoCierreSrc_ = src; _memoCierreMap_ = map;
+  return map;
+}
+function campanaCerrada_(campId) {
+  if (_cierreIgnorar_ && String(_cierreIgnorar_) === String(campId)) return false;
+  const m = cierreMapa_()[String(campId)];
+  return !!(m && Object.keys(m).length);
+}
+function cierreStockPorRodeo_(campId, act) {
+  if (!campanaCerrada_(campId)) return null;
+  const m = cierreMapa_()[String(campId)];
+  if (!m[act]) return null;
+  const out = {};
+  Object.entries(m[act].rodeos).forEach(([rid, x]) => { out[rid] = Number(x.cab) || 0; });
+  return out;
+}
+function cierreRodeoAFecha_(rodeoId, fecha) {
+  const f = String(fecha || '').slice(0, 10);
+  if (!f) return null;
+  const camp = (S.cache.campanas || []).find(c => String(c.fecha_fin || '').slice(0, 10) === f && campanaCerrada_(c.campana_id));
+  if (!camp) return null;
+  const m = cierreMapa_()[String(camp.campana_id)];
+  for (const act of Object.keys(m)) {
+    const x = m[act].rodeos[String(rodeoId)];
+    if (x) return Object.assign({ campNombre: camp.nombre }, x);
+  }
+  return null;
+}
+// campaña cerrada a la que pertenece una fecha (o un campana_id)
+function campanaCerradaDeFecha_(fecha, campanaId) {
+  const cid = campanaId ? String(campanaId) : (fecha ? campanaEfectiva_(fecha, '') : '');
+  if (!cid || !campanaCerrada_(cid)) return null;
+  return (S.cache.campanas || []).find(c => String(c.campana_id) === cid) || null;
+}
 function ultimaPesadaACorte_(rodeoId, corte) {
+  const ci313 = cierreRodeoAFecha_(rodeoId, corte); // v313 -- peso guardado en el cierre
+  if (ci313 && Number(ci313.peso) > 0) return Number(ci313.peso);
   const pesadasR = (S.cache.pesadas || [])
     .filter(p => String(p.rodeo_id) === String(rodeoId) && (p.fecha || '') <= corte)
     .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
@@ -3055,6 +3118,7 @@ function eiCriaCampana_(campanaId) {
   return resultado;
 }
 function efCriaCampanaStockPorRodeo_(campanaId) {
+  const ci313 = cierreStockPorRodeo_(campanaId, 'cria'); if (ci313) return ci313; // v313
   const ei = eiCriaCampana_(campanaId);
   const stockPorRodeo = Object.assign({}, ei.stockPorRodeo);
   // OJO — mismo bug real detectado y corregido acá que en buildDashboard:
@@ -3139,45 +3203,12 @@ function esPorCabezaSegunActividad_(cat, rodeo) {
   if (cat === 'vaquillona' && normAct_(rodeo.actividad) === 'cria') return true;
   return false;
 }
-// v312 -- RECRÍA: animales que entraron hace poco y no se pesaron después
-// (Crist, 05/12/2026). Si un rodeo de Recría recibió hacienda de OTRA actividad
-// (destete o cesión desde Cría) dentro de los 31 días anteriores a la fecha de
-// valorización, y no tiene pesada propia desde esa entrada, vale lo mismo que
-// costó al entrar (precio de esa cesión) y no el precio del mes de su categoría.
-// Ej.: Novillitos 2026 y Vaquillonas 2026, destetados el 22/04/2026, al cierre
-// del 30/04/2026. Si las entradas no tienen precio, sigue el criterio de siempre.
-function precioIngresoRecienteRecria_(rodeo, fecha) {
-  if (!rodeo || normAct_(rodeo.actividad) !== 'recria' || !fecha) return null;
-  const f = new Date(String(fecha).slice(0, 10) + 'T00:00:00');
-  if (isNaN(f)) return null;
-  const desde = new Date(f.getTime() - 31 * 86400000).toISOString().slice(0, 10);
-  const hasta = String(fecha).slice(0, 10);
-  const rodeos = (S.catalogs && S.catalogs.rodeos) || [];
-  const rid = String(rodeo.rodeo_id);
-  const entradas = (S.cache.movimientos || []).filter(m =>
-    (m.tipo === 'Traslado en bloque' || m.tipo === 'Traslado individual') &&
-    String(m.rodeo_destino_id) === rid && (m.fecha || '') > desde && (m.fecha || '') <= hasta &&
-    (() => { const o = rodeos.find(r => String(r.rodeo_id) === String(m.rodeo_origen_id)); return o && normAct_(o.actividad) !== 'recria'; })()
-  );
-  if (!entradas.length) return null;
-  const primera = entradas.map(m => m.fecha).sort()[0];
-  const pesadaDespues = (S.cache.pesadas || []).some(pz => String(pz.rodeo_id) === rid && (pz.fecha || '') >= primera && (pz.fecha || '') <= hasta);
-  if (pesadaDespues) return null;
-  let val = 0, cab = 0;
-  entradas.forEach(m => {
-    const cant = Number(m.cantidad) || 0;
-    const pc = Number(m.precio_cabeza) || 0, pk = Number(m.precio_kg) || 0;
-    const peso = Number(m.peso_prom_kg) || ultimaPesadaACorte_(m.rodeo_origen_id, m.fecha);
-    const tot = pc > 0 ? cant * pc : (pk > 0 && peso > 0 ? cant * peso * pk : 0);
-    if (tot > 0) { val += tot; cab += cant; }
-  });
-  if (!cab) return null;
-  return { unit: val / cab, fecha: entradas.map(m => m.fecha).sort().slice(-1)[0] };
-}
-function valorizarRodeoAFecha_(rodeo, stock, fecha) {
+function valorizarRodeoAFecha_(rodeo, stock, fecha, fechaPrecio) {
   const cant = Number(stock) || 0;
   if (!cant) return 0;
-  const p = preciosValGet_(fecha);
+  const ci313 = cierreRodeoAFecha_(rodeo.rodeo_id, fecha); // v313 -- campaña cerrada: valor guardado
+  if (ci313 && Number(ci313.cab) > 0) return cant * (Number(ci313.valor) || 0) / Number(ci313.cab);
+  const p = preciosValGet_(fechaPrecio || fecha); // v313 -- al cerrar se elige el mes de precios
   const cat = (rodeo.categoria || '').toLowerCase().trim();
   if (esPorCabezaSegunActividad_(cat, rodeo)) {
     const precio = cat === 'toro' ? (p.toro||0) : cat === 'torito' ? (p.torito||0)
@@ -3186,8 +3217,6 @@ function valorizarRodeoAFecha_(rodeo, stock, fecha) {
       : (p.vaca||0);
     return cant * precio;
   }
-  const ingRec312 = precioIngresoRecienteRecria_(rodeo, fecha); // v312
-  if (ingRec312) return cant * ingRec312.unit;
   let pesoP = ultimaPesadaACorte_(rodeo.rodeo_id, fecha);
   if (!pesoP) pesoP = pesoIngresoRodeoAFecha_(rodeo.rodeo_id, fecha).peso;
   const precioPorKg = cat === 'ternero' ? (p.ternero||0) : cat === 'ternera' ? (p.ternera||0)
@@ -3228,12 +3257,12 @@ function valorizarStockPorRodeoAFecha_(stockPorRodeo, rodeosFiltro, fecha) {
 // (destete/cesión) como estimación: el precio puede reflejar una ganancia o
 // pérdida real por variación de precio, pero NO refleja el engorde propio
 // del rodeo desde que entró, porque el sistema no tiene ese dato todavía.
-function metodoValorizacionAFecha_(rodeo, fecha) {
-  const p = preciosValGet_(fecha);
+function metodoValorizacionAFecha_(rodeo, fecha, fechaPrecio) {
+  const ci313 = cierreRodeoAFecha_(rodeo.rodeo_id, fecha); // v313
+  if (ci313) return '🔒 cierre ' + ci313.campNombre + (ci313.metodo ? ' — ' + String(ci313.metodo).replace(/^⚠ /, '') : '');
+  const p = preciosValGet_(fechaPrecio || fecha);
   const cat = (rodeo.categoria || '').toLowerCase().trim();
   if (esPorCabezaSegunActividad_(cat, rodeo)) return 'por cabeza';
-  const ingRec312 = precioIngresoRecienteRecria_(rodeo, fecha); // v312
-  if (ingRec312) return 'precio de ingreso (' + fd(ingRec312.fecha) + ', sin pesada posterior)';
   const kgPropio = ultimaPesadaACorte_(rodeo.rodeo_id, fecha);
   const precioPorKg = cat === 'ternero' ? p.ternero : cat === 'ternera' ? p.ternera
     : cat === 'vaquillona' ? p.vaquillona : cat === 'vaquillona venta' ? p.vaquillona_venta
@@ -3300,6 +3329,7 @@ function eiRecriaCampana_(campanaId) {
 // lo captura el Movimiento vinculado que se crea junto con cada cesión —
 // usar los dos sumaría la salida dos veces.
 function efRecriaCampanaStockPorRodeo_(campanaId) {
+  const ci313 = cierreStockPorRodeo_(campanaId, 'recria'); if (ci313) return ci313; // v313
   const ei = eiRecriaCampana_(campanaId);
   const stockPorRodeo = Object.assign({}, ei.stockPorRodeo);
   const rodeosRecIds = rodeosRecriaIds_();
@@ -3358,6 +3388,7 @@ function eiTerminacionCampana_(campanaId) {
 // stock real; usar los dos sumaría la entrada dos veces. Mismo criterio que
 // ya usa Recría con Cesión desde Cría.
 function efTerminacionCampanaStockPorRodeo_(campanaId) {
+  const ci313 = cierreStockPorRodeo_(campanaId, 'terminacion'); if (ci313) return ci313; // v313
   const ei = eiTerminacionCampana_(campanaId);
   const stockPorRodeo = Object.assign({}, ei.stockPorRodeo);
   const rodeosIds = rodeosTerminacionIds_();
@@ -21503,7 +21534,7 @@ function buildCampanas() {
 
   h += `<div class="section-label">Historial <span class="count-badge" style="margin-left:6px">${campanas.length}</span></div>
   <div class="tw"><table class="dt"><thead><tr>
-    <th>Nombre</th><th>Fecha inicio</th><th>Fecha fin</th><th>Descripción</th><th>Activa</th><th></th>
+    <th>Nombre</th><th>Fecha inicio</th><th>Fecha fin</th><th>Descripción</th><th>Activa</th><th>Cierre</th><th></th>
   </tr></thead><tbody>`;
   campanas.forEach(c => {
     const esActiva = esPorCampo_(c.activa);
@@ -21515,6 +21546,7 @@ function buildCampanas() {
       <td>${esActiva
         ? '<span class="pill pill-green">⭐ Activa</span>'
         : `<button class="btn btn-secondary" data-marcar-activa="${c.campana_id}" style="font-size:11px;padding:4px 10px">Marcar activa</button>`}</td>
+      <td>${cierreCeldaCampana313_(c)}</td>
       <td><div class="row-actions">
         <button class="icon-btn" data-edit="${c.campana_id}" data-entity="campanas" data-idcol="campana_id" title="Editar">✎</button>
         <button class="icon-btn danger" data-del="${c.campana_id}" data-entity="campanas" data-idcol="campana_id" title="Eliminar">✕</button>
@@ -21522,8 +21554,152 @@ function buildCampanas() {
     </tr>`;
   });
   h += `</tbody></table></div>`;
+  h += buildPanelCierre313_();
   return h;
 }
+
+// ── v313 -- Cierre de campaña: celda de la tabla, vista previa y guardado ──
+function cierreCeldaCampana313_(c) {
+  if (campanaCerrada_(c.campana_id)) {
+    const m = cierreMapa_()[String(c.campana_id)];
+    const f0 = Object.values(m)[0].fila;
+    return `<span class="pill pill-gray" title="Existencia final guardada">🔒 Cerrada ${fd(String(f0.fecha_cierre || '').slice(0, 10))} · precios ${String(f0.mes_precios || '').slice(0, 7)}</span>
+      <button class="btn btn-ghost btn-sm" onclick="S._cierrePanel={camp:'${c.campana_id}',modo:'ver'};render()">Ver</button>
+      <button class="btn btn-ghost btn-sm" onclick="window.reabrirCampana313_('${c.campana_id}')">🔓 Reabrir</button>`;
+  }
+  const fin = String(c.fecha_fin || '').slice(0, 10);
+  if (!fin || fin >= today()) return '<span style="font-size:11px;color:var(--text3)">en curso</span>';
+  return `<button class="btn btn-secondary btn-sm" onclick="S._cierrePanel={camp:'${c.campana_id}',modo:'cerrar',mes:'${fin.slice(0, 7)}'};render()">🔒 Cerrar campaña</button>`;
+}
+const ACT_CIERRE_313 = [['cria', 'Cría'], ['recria', 'Recría'], ['terminacion', 'Terminación']];
+function rodeosActCierre313_(act) {
+  const rodeos = (S.catalogs && S.catalogs.rodeos) || [];
+  if (act === 'cria') return rodeos.filter(r => normAct_(r.actividad) === 'cria');
+  const ids = act === 'recria' ? rodeosRecriaIds_() : rodeosTerminacionIds_();
+  return rodeos.filter(r => ids.has(String(r.rodeo_id)));
+}
+// Calcula la EF de la campaña para las 3 actividades (lo que se va a guardar)
+function calcularCierre313_(campId, mesPrecios) {
+  const camp = (S.cache.campanas || []).find(c => String(c.campana_id) === String(campId));
+  if (!camp) return null;
+  const fin = String(camp.fecha_fin || '').slice(0, 10);
+  const fPrecio = mesPrecios ? mesPrecios + '-01' : fin;
+  _memoEiCriaCampana_ = {}; _memoEiRecriaCampana_ = {}; _memoEiTerminacionCampana_ = {};
+  const fnStock = { cria: efCriaCampanaStockPorRodeo_, recria: efRecriaCampanaStockPorRodeo_, terminacion: efTerminacionCampanaStockPorRodeo_ };
+  const res = {};
+  ACT_CIERRE_313.forEach(([act]) => {
+    const stock = fnStock[act](campId);
+    const rodeos = {};
+    let cab = 0, valor = 0;
+    rodeosActCierre313_(act).forEach(r => {
+      const rid = String(r.rodeo_id);
+      const st = Number(stock[rid]) || 0;
+      if (!st) return;
+      const pos = Math.max(0, st);
+      const v = valorizarRodeoAFecha_(r, pos, fin, fPrecio);
+      const peso = ultimaPesadaACorte_(rid, fin) || pesoIngresoRodeoAFecha_(rid, fin).peso || 0;
+      rodeos[rid] = { cab: st, peso: Math.round(peso * 10) / 10, valor: Math.round(v), metodo: metodoValorizacionAFecha_(r, fin, fPrecio), nombre: r.nombre };
+      cab += pos; valor += v;
+    });
+    res[act] = { rodeos, cab, valor: Math.round(valor) };
+  });
+  _memoEiCriaCampana_ = {}; _memoEiRecriaCampana_ = {}; _memoEiTerminacionCampana_ = {};
+  return { camp, fin, mesPrecios, res };
+}
+function buildPanelCierre313_() {
+  const pc = S._cierrePanel;
+  if (!pc) return '';
+  const camp = (S.cache.campanas || []).find(c => String(c.campana_id) === String(pc.camp));
+  if (!camp) return '';
+  const cerrar = pc.modo === 'cerrar';
+  let datos, cambios = [];
+  if (cerrar) {
+    datos = calcularCierre313_(pc.camp, pc.mes).res;
+  } else {
+    const m = cierreMapa_()[String(pc.camp)] || {};
+    datos = {};
+    ACT_CIERRE_313.forEach(([act]) => { if (m[act]) datos[act] = { rodeos: m[act].rodeos, cab: Number(m[act].fila.cab_total) || 0, valor: Number(m[act].fila.valor_total) || 0 }; });
+    // ¿cambió algo de esa campaña después del cierre? (cabezas recalculadas hoy vs guardadas)
+    _cierreIgnorar_ = pc.camp;
+    try {
+      const hoy = calcularCierre313_(pc.camp, '').res;
+      ACT_CIERRE_313.forEach(([act, nom]) => {
+        const g = (datos[act] || {}).rodeos || {}, h2 = (hoy[act] || {}).rodeos || {};
+        new Set(Object.keys(g).concat(Object.keys(h2))).forEach(rid => {
+          const a = Number((g[rid] || {}).cab) || 0, b = Number((h2[rid] || {}).cab) || 0;
+          if (a !== b) cambios.push(nom + ' · ' + ((g[rid] || h2[rid] || {}).nombre || rodeoNombre(rid)) + ': cierre ' + fn(a) + ' cab., hoy ' + fn(b));
+        });
+      });
+    } finally { _cierreIgnorar_ = null; _memoEiCriaCampana_ = {}; _memoEiRecriaCampana_ = {}; _memoEiTerminacionCampana_ = {}; }
+  }
+  let h = `<div class="panel" style="margin-top:16px;border:2px solid var(--blue)">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+      <div class="panel-title" style="margin:0">${cerrar ? '🔒 Cerrar campaña' : '🔒 Cierre guardado'} ${camp.nombre} — existencia final al ${fd(String(camp.fecha_fin || '').slice(0, 10))}</div>
+      <button class="btn btn-ghost btn-sm" onclick="S._cierrePanel=null;render()">✕ Cerrar panel</button>
+    </div>`;
+  if (cerrar) {
+    h += `<div style="display:flex;align-items:center;gap:8px;margin:10px 0;flex-wrap:wrap">
+      <label style="font-size:13px;font-weight:600">Precios del mes:</label>
+      <input type="month" value="${pc.mes || ''}" onchange="S._cierrePanel.mes=this.value;render()" style="font-size:13px;padding:5px 8px;border-radius:8px;border:1px solid var(--border)">
+      <span style="font-size:12px;color:var(--text3)">Cabezas y pesos al ${fd(String(camp.fecha_fin || '').slice(0, 10))}; precios de "Hacienda — Precios del mes" de ese mes. Revisá los números antes de confirmar.</span>
+    </div>`;
+  } else if (cambios.length) {
+    h += `<div style="background:rgba(220,50,50,0.07);border:1px solid var(--red);border-radius:8px;padding:8px 12px;margin:10px 0;font-size:12.5px;color:var(--red)">⚠ Después del cierre se cargaron o corrigieron datos de esta campaña. El cierre NO cambió; si son correcciones, reabrila y volvé a cerrarla:<br>${cambios.join('<br>')}</div>`;
+  } else {
+    h += `<div style="font-size:12px;color:var(--green-text);margin:8px 0">✓ Los datos de la campaña coinciden con el cierre guardado.</div>`;
+  }
+  ACT_CIERRE_313.forEach(([act, nom]) => {
+    const d = datos[act];
+    if (!d) return;
+    const filas = Object.entries(d.rodeos).filter(([, x]) => Number(x.cab)).sort((a, b) => (b[1].valor || 0) - (a[1].valor || 0));
+    h += `<details class="dash-det" style="margin-top:8px"><summary class="panel-title" style="font-size:14px"><span><span class="dd-flecha">▸</span>${nom} · ${fn(d.cab)} cab. · $ ${fn(d.valor)}</span></summary>
+      <div class="tw"><table class="dt"><thead><tr><th>Rodeo</th><th class="tc">Cab.</th><th class="tr">Kg prom.</th><th>Método</th><th class="tr">$/cab.</th><th class="tr">Total</th></tr></thead><tbody>
+      ${filas.map(([rid, x]) => `<tr><td><strong>${x.nombre || rodeoNombre(rid)}</strong></td><td class="tc">${fn(x.cab)}</td><td class="tr">${x.peso ? fn(x.peso) + ' kg' : '—'}</td><td style="font-size:11px;color:var(--text3)">${x.metodo || ''}</td><td class="tr">$ ${fn(Number(x.cab) > 0 ? x.valor / x.cab : 0)}</td><td class="tr"><strong>$ ${fn(x.valor)}</strong></td></tr>`).join('')}
+      </tbody></table></div></details>`;
+  });
+  if (cerrar) {
+    const sinPrecio = ACT_CIERRE_313.some(([act]) => Object.values((datos[act] || {}).rodeos || {}).some(x => Number(x.cab) > 0 && !(x.valor > 0)));
+    h += `${sinPrecio ? '<div style="font-size:12.5px;color:var(--red);margin-top:10px">⚠ Hay rodeos valorizados en $ 0 (falta precio o peso). Corregilo antes de cerrar.</div>' : ''}
+      <button class="btn btn-primary" style="margin-top:12px" onclick="window.guardarCierre313_('${camp.campana_id}')">🔒 Confirmar cierre de ${camp.nombre}</button>`;
+  }
+  return h + '</div>';
+}
+window.guardarCierre313_ = async function (campId) {
+  const pc = S._cierrePanel || {};
+  if (!pc.mes) { toast('Elegí el mes de precios', 'err'); return; }
+  if (campanaCerrada_(campId)) { toast('Esa campaña ya está cerrada', 'err'); return; }
+  const c = calcularCierre313_(campId, pc.mes);
+  if (!c) return;
+  if (!confirm('¿Cerrar la campaña ' + c.camp.nombre + ' con precios de ' + pc.mes + '? La existencia final queda guardada y ya no se recalcula (se puede reabrir).')) return;
+  try {
+    const ahora = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    for (const [act] of ACT_CIERRE_313) {
+      const d = c.res[act];
+      await apiCall('create', { body: { entity: 'cierres_campana', data: {
+        campana_id: campId, actividad: act, fecha_cierre: today(), mes_precios: pc.mes,
+        cab_total: d.cab, valor_total: d.valor, detalle: JSON.stringify({ rodeos: d.rodeos }), cerrado_el: ahora,
+      } } });
+    }
+    await loadEntity('cierres_campana', true);
+    S._cierrePanel = { camp: campId, modo: 'ver' };
+    S.dashboard = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; S.margenBruto = null;
+    toast('Campaña ' + c.camp.nombre + ' cerrada', 'ok');
+    render();
+  } catch (err) { toast(err.message, 'err'); }
+};
+window.reabrirCampana313_ = async function (campId) {
+  const camp = (S.cache.campanas || []).find(c => String(c.campana_id) === String(campId));
+  if (!confirm('¿Reabrir la campaña ' + (camp ? camp.nombre : '') + '? Se borra el cierre guardado y su existencia final (y la inicial de la campaña siguiente) se vuelve a calcular con los datos y precios actuales. Después la podés volver a cerrar.')) return;
+  try {
+    const filas = (S.cache.cierres_campana || []).filter(f => String(f.campana_id) === String(campId));
+    for (const f of filas) await apiCall('delete', { body: { entity: 'cierres_campana', id: f.cierre_id } });
+    await loadEntity('cierres_campana', true);
+    S._cierrePanel = null;
+    S.dashboard = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; S.margenBruto = null;
+    toast('Campaña reabierta', 'ok');
+    render();
+  } catch (err) { toast(err.message, 'err'); }
+};
 
 function attachCampanasEvents() {
   const btn = document.getElementById('camp-save');
