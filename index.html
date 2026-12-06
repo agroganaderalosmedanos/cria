@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_317';
+const APP_VERSION = 'index_consolidado_4_6_155_319';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -13771,6 +13771,36 @@ function calcDetalleCorralEng_(r, corteComp, rodeosEngTodos) {
   return { r, rid, stk, cantIng, kgI, kgV, kgCedido, kgG, kgStk, ca, cc, ccExterno: ccDesg.externo, ccInterno: ccDesg.interno, sueldoProrr, iv, ivStock, cesEnv, util, gd, caXkg, ccXkg, dias, fi, kgIng, ultima, cerrado };
 }
 
+// v318 -- Exportar a Excel la Comparación de corrales (el botón existía pero la función no)
+window.exportarComparacionEngordeExcel_ = async function () {
+  try {
+    const d = S._cmpExport318;
+    if (!d || !d.filas.length) { toast('Abrí la Comparación antes de exportar', 'err'); return; }
+    if (!window.XLSX || !window.__xlsxStyleLoaded) {
+      await new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = 'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js';
+        sc.onload = () => { window.__xlsxStyleLoaded = true; resolve(); };
+        sc.onerror = () => reject(new Error('No se pudo cargar la librería de Excel'));
+        document.head.appendChild(sc);
+      });
+    }
+    const X = window.XLSX;
+    const aoa = [['Comparación de corrales — Terminación — campaña ' + d.campana + ' — corte ' + fd(d.corte)], [], d.cab].concat(d.filas);
+    const ws = X.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [{ wch: 44 }].concat(d.cab.slice(1).map(() => ({ wch: 26 })));
+    if (ws.A1) ws.A1.s = { font: { bold: true, sz: 13 } };
+    d.cab.forEach((_, i) => { const c = X.utils.encode_cell({ r: 2, c: i }); if (ws[c]) ws[c].s = { font: { bold: true }, fill: { fgColor: { rgb: 'EFE9DD' } } }; });
+    d.filas.forEach((f, i) => {
+      const rr = i + 3;
+      if (f.length === 1) { const c = X.utils.encode_cell({ r: rr, c: 0 }); if (ws[c]) ws[c].s = { font: { bold: true }, fill: { fgColor: { rgb: 'F3F0EA' } } }; }
+      f.forEach((v, j) => { if (j && typeof v === 'number') { const c = X.utils.encode_cell({ r: rr, c: j }); if (ws[c]) ws[c].z = Math.abs(v) >= 1000 || Number.isInteger(v) ? '#,##0' : '#,##0.000'; } });
+    });
+    const wb = X.utils.book_new();
+    X.utils.book_append_sheet(wb, ws, 'Comparación');
+    X.writeFile(wb, 'Comparacion_corrales_' + String(d.campana).replace('/', '-') + '.xlsx');
+  } catch (err) { toast(err.message, 'err'); }
+};
 function buildEngordeComparacion_(rodeosEngTodos, fm) {
   if (!rodeosEngTodos.length) return '<div class="empty-state"><span class="ico">◌</span><div class="msg">No hay corrales de Engorde.</div></div>';
   const moneda = S.engordeMoneda || 'ARS';
@@ -13802,8 +13832,23 @@ function buildEngordeComparacion_(rodeosEngTodos, fm) {
   const lotePorRodeo317_ = {};
   egLotes_().forEach(l => { const fc = String(l.fechaCierre || '').slice(0, 10); if (!lotePorRodeo317_[l.rodeoId] || fc > String(lotePorRodeo317_[l.rodeoId].fechaCierre || '')) lotePorRodeo317_[l.rodeoId] = l; });
   const terminadoEnCamp317_ = rid => { const l = lotePorRodeo317_[String(rid)]; return !!(l && desdeCmp && String(l.fechaCierre || '').slice(0, 10) >= desdeCmp); };
-  const rodeosEng = rodeosEngTodos.filter(r => egCantIngresada_(r.rodeo_id) > 0 && (!rodeoIdsEnHistorial_.has(String(r.rodeo_id)) || terminadoEnCamp317_(r.rodeo_id)));
-  if (!rodeosEng.length) return '<div class="empty-state"><span class="ico">◌</span><div class="msg">Todavía no hay corrales con movimiento para comparar.</div></div>';
+  const conMov319_ = rodeosEngTodos.filter(r => egCantIngresada_(r.rodeo_id) > 0);
+  const porDefecto319_ = conMov319_.filter(r => !rodeoIdsEnHistorial_.has(String(r.rodeo_id)) || terminadoEnCamp317_(r.rodeo_id));
+  // v319 -- se puede elegir qué corrales comparar (ej. sumar un corral de otra campaña
+  // del Historial para compararlo con sus "hermanos"); por defecto, los de la campaña
+  const sel319_ = S._cmpSel319 ? new Set(S._cmpSel319) : new Set(porDefecto319_.map(r => String(r.rodeo_id)));
+  const rodeosEng = conMov319_.filter(r => sel319_.has(String(r.rodeo_id)));
+  const chips319_ = `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:12px">
+    <span style="font-size:13px;font-weight:600">Corrales a comparar:</span>
+    ${conMov319_.slice().sort((a, b) => String(egFechaIngreso_(a.rodeo_id) || '').localeCompare(String(egFechaIngreso_(b.rodeo_id) || ''))).map(r => { const on = sel319_.has(String(r.rodeo_id)); return `<button class="radio-pill${on ? ' selected' : ''}" style="font-size:12px" onclick="window.cmpToggle319_('${r.rodeo_id}')">${on ? '✓ ' : '+ '}${r.nombre}${rodeoIdsEnHistorial_.has(String(r.rodeo_id)) ? ' <span style=\'font-size:10px;opacity:.7\'>(terminado)</span>' : ''}</button>`; }).join('')}
+    ${S._cmpSel319 ? `<button class="btn btn-ghost btn-sm" onclick="S._cmpSel319=null;render()">↺ Los de la campaña ${campNomCmp}</button>` : `<span style="font-size:11px;color:var(--text3)">(por defecto: los que tuvieron hacienda en ${campNomCmp}; tocá para sumar o sacar)</span>`}
+  </div>`;
+  window.cmpToggle319_ = function (rid) {
+    const cur = S._cmpSel319 ? S._cmpSel319.slice() : Array.from(sel319_);
+    const i = cur.indexOf(String(rid)); if (i >= 0) cur.splice(i, 1); else cur.push(String(rid));
+    S._cmpSel319 = cur; render();
+  };
+  if (!rodeosEng.length) return chips319_ + '<div class="empty-state"><span class="ico">◌</span><div class="msg">Elegí al menos un corral para comparar.</div></div>';
   const rows = rodeosEng.map(r => {
     const d = calcDetalleCorralEng_(r, corteComp, rodeosEngTodos);
     const l = rodeoIdsEnHistorial_.has(String(r.rodeo_id)) ? lotePorRodeo317_[String(r.rodeo_id)] : null;
@@ -13822,27 +13867,35 @@ function buildEngordeComparacion_(rodeosEngTodos, fm) {
   // del mejor NO puede filtrar los valores ≤0 como hace best() para el resto.
   const bUtil = rows.map(r=>r.util).filter(v=>v!==null).length ? Math.max(...rows.map(r=>r.util).filter(v=>v!==null)) : null;
 
-  let h = '<div class="tw"><table class="dt"><thead><tr><th>Indicador</th>' + rows.map(r=>`<th class="tc">${r.r.nombre}${r.cerrado?' <span style="font-size:10px;font-weight:600;color:var(--text3)">(cerrado)</span>':''}</th>`).join('') + '</tr></thead><tbody>';
-  const row = (lbl, fn, fmt) => `<tr><td>${lbl}</td>${rows.map(r=>{const v=fn(r);return`<td class="tc">${v!==null&&v!==undefined?fmt(v):'—'}</td>`;}).join('')}</tr>`;
-  const rowTag = (lbl, fn, fmt, best, low=false) => `<tr><td>${lbl}</td>${rows.map(r=>{const v=fn(r);return`<td class="tc"${tag(v,best,low)}>${v!==null&&v>0?fmt(v):'—'}</td>`;}).join('')}</tr>`;
+  let h = chips319_ + '<div class="tw"><table class="dt"><thead><tr><th>Indicador</th>' + rows.map(r=>`<th class="tc">${r.r.nombre}${r.cerrado?' <span style="font-size:10px;font-weight:600;color:var(--text3)">(cerrado)</span>':''}</th>`).join('') + '</tr></thead><tbody>';
+  // v318 -- lo mismo que se muestra queda guardado para el Excel (S._cmpExport318)
+  const exp318 = [];
+  const expMon318 = v => (moneda === 'USD' ? convertirAMoneda_(v, corteComp, 'USD') : v);
+  const expPush318 = (lbl, fn, fmt, soloPos) => exp318.push([lbl.replace(/<[^>]+>/g, '')].concat(rows.map(r => { const v = fn(r); if (v === null || v === undefined || (soloPos && !(v > 0))) return ''; if (fmt === fm) return Math.round(expMon318(v)); if (typeof v === 'number') return Math.round(v * 1000) / 1000; return String(v); })));
+  const row = (lbl, fn, fmt) => (expPush318(lbl, fn, fmt), '') + `<tr><td>${lbl}</td>${rows.map(r=>{const v=fn(r);return`<td class="tc">${v!==null&&v!==undefined?fmt(v):'—'}</td>`;}).join('')}</tr>`;
+  const rowTag = (lbl, fn, fmt, best, low=false) => (expPush318(lbl, fn, fmt, true), '') + `<tr><td>${lbl}</td>${rows.map(r=>{const v=fn(r);return`<td class="tc"${tag(v,best,low)}>${v!==null&&v>0?fmt(v):'—'}</td>`;}).join('')}</tr>`;
   // Variante para valores que pueden ser negativos (ej. Utilidad) — antes rowTag()
   // ocultaba cualquier valor ≤0 mostrando "—", así que un corral en pérdida real
   // (Utilidad negativa) no mostraba el número, ni siquiera en rojo.
-  const rowTagSigned = (lbl, fn, fmt, best) => `<tr><td>${lbl}</td>${rows.map(r=>{const v=fn(r);
+  const rowTagSigned = (lbl, fn, fmt, best) => (expPush318(lbl, fn, fmt), '') + `<tr><td>${lbl}</td>${rows.map(r=>{const v=fn(r);
     const esNeg = v!==null && v<0;
     const style = esNeg ? ' style="color:var(--red);font-weight:700"' : tag(v,best);
     return `<td class="tc"${style}>${v!==null?(esNeg?'−'+fmt(Math.abs(v)):fmt(v)):'—'}</td>`;
   }).join('')}</tr>`;
 
+  exp318.push(['STOCK Y MOVIMIENTO']);
   h += `<tr class="total-row"><td colspan="${rows.length+1}"><strong>📦 Stock y movimiento</strong></td></tr>`;
   h += row('Animales ingresados', r=>r.cantIng, v=>fn(v,0));
-  h += row('Fecha de ingreso', r=>r.fi, v=>fd(v));
+  h += row('Fecha de ingreso', r=>r.fi ? fd(r.fi) : null, v=>v);
+  exp318.push(['Fecha de cierre'].concat(rows.map(r => r.fechaCierre317 ? fd(r.fechaCierre317) : 'en curso')));
+  exp318.push(['Días en corral'].concat(rows.map(r => r.diasCorral317 !== null ? r.diasCorral317 : '')));
   h += `<tr><td>Fecha de cierre</td>${rows.map(r => `<td class="tc">${r.fechaCierre317 ? '<strong>' + fd(r.fechaCierre317) + '</strong>' : '<span style="color:var(--text3)">en curso</span>'}</td>`).join('')}</tr>`; // v317
   h += `<tr><td>Días en corral</td>${rows.map(r => `<td class="tc">${r.diasCorral317 !== null ? fn(r.diasCorral317) + ' días' + (r.fechaCierre317 ? '' : ' <span style="font-size:11px;color:var(--text3)">(hasta hoy)</span>') : '—'}</td>`).join('')}</tr>`;
   h += row('Stock actual', r=>r.stk, v=>fn(v,0)+' cab.');
   h += row('Días hasta última pesada', r=>r.dias, v=>v+' días');
   h += row('Kg prom. entrada', r=>r.kgIng, v=>fn(v,0)+' kg');
   h += row('Kg prom. última pesada', r=>r.ultima?Number(r.ultima.peso_prom_kg):null, v=>fn(v,0)+' kg');
+  exp318.push(['KILOS']);
   h += `<tr class="total-row"><td colspan="${rows.length+1}"><strong>⚖️ Kilos</strong></td></tr>`;
   h += row('Kg ingresados', r=>r.kgI, v=>fn(v,0)+' kg');
   h += row('Kg vendidos', r=>r.kgV, v=>fn(v,0)+' kg');
@@ -13850,6 +13903,7 @@ function buildEngordeComparacion_(rodeosEngTodos, fm) {
   h += row('Kg en stock', r=>r.kgStk, v=>fn(v,0)+' kg');
   h += rowTag('Kg ganados (última pesada)', r=>r.kgG, v=>fn(v,0)+' kg', bKgG);
   h += rowTag('GDP', r=>r.gd, v=>fn(v,3)+' kg/día', bGd);
+  exp318.push(['COSTOS' + (moneda === 'USD' ? ' (U$S)' : ' ($)')]);
   h += `<tr class="total-row"><td colspan="${rows.length+1}"><strong>💲 Costos</strong></td></tr>`;
   h += row('Cesión/compra externa (Recría o compra directa)', r=>r.ccExterno, fm);
   h += row('Cesión interna recibida (de otro corral)', r=>r.ccInterno>0?r.ccInterno:null, fm);
@@ -13857,13 +13911,27 @@ function buildEngordeComparacion_(rodeosEngTodos, fm) {
   h += row('Sueldos (prorrateado por campo)', r=>r.sueldoProrr>0?r.sueldoProrr:null, fm);
   h += row('Costo total', r=>r.ca+r.cc+r.sueldoProrr, fm);
   h += rowTag('Alim. / kg ganado (hasta última pesada)', r=>r.caXkg, fm, bCaXkg, true);
+  exp318.push(['RESULTADOS' + (moneda === 'USD' ? ' (U$S)' : ' ($)')]);
   h += `<tr class="total-row"><td colspan="${rows.length+1}"><strong>💰 Resultados</strong></td></tr>`;
   h += row('Ingreso ventas', r=>r.iv, fm);
   h += row('Stock valorizado', r=>r.ivStock>0?r.ivStock:null, fm);
   h += row('Cesión enviada (a otro corral)', r=>r.cesEnv>0?r.cesEnv:null, fm);
   h += row('(–) Costo total', r=>r.ca+r.cc+r.sueldoProrr, v=>'−'+fm(v));
   h += rowTagSigned('Utilidad', r=>r.util, fm, bUtil);
+  // v319 -- indicadores relativos: corrales de distinto tamaño y duración se comparan por cabeza, por día y por kg
+  exp318.push(['COMPARABLES' + (moneda === 'USD' ? ' (U$S)' : ' ($)')]);
+  h += `<tr class="total-row"><td colspan="${rows.length+1}"><strong>⚖ Para comparar corrales de distinto tamaño y duración</strong></td></tr>`;
+  const bUcab = rows.map(r => r.cantIng ? r.util / r.cantIng : null).filter(v => v !== null);
+  const bUcabDia = rows.map(r => r.cantIng && r.diasCorral317 ? r.util / r.cantIng / r.diasCorral317 : null).filter(v => v !== null);
+  const bMkg = rows.map(r => r.kgG > 0 ? r.util / r.kgG : null).filter(v => v !== null);
+  const bCkg = rows.map(r => r.kgG > 0 ? (r.ca + r.sueldoProrr) / r.kgG : null).filter(v => v !== null && v > 0);
+  h += rowTagSigned('Utilidad por cabeza ingresada', r => r.cantIng ? r.util / r.cantIng : null, fm, bUcab.length ? Math.max(...bUcab) : null);
+  h += rowTagSigned('Utilidad por cabeza por día', r => r.cantIng && r.diasCorral317 ? r.util / r.cantIng / r.diasCorral317 : null, fm, bUcabDia.length ? Math.max(...bUcabDia) : null);
+  h += rowTagSigned('Margen por kg ganado', r => r.kgG > 0 ? r.util / r.kgG : null, fm, bMkg.length ? Math.max(...bMkg) : null);
+  h += rowTag('Costo (alim. + vet. + sueldos) por kg ganado', r => r.kgG > 0 ? (r.ca + r.sueldoProrr) / r.kgG : null, fm, bCkg.length ? Math.min(...bCkg) : null, true);
   h += '</tbody></table></div>';
+  h += `<div style="font-size:11.5px;color:var(--text2);margin-top:8px;padding:8px 12px;background:var(--bg2);border-radius:8px">ℹ Cada corral se mide de punta a punta (toda su vida), aunque haya empezado en otra campaña. Por eso la suma de las utilidades (${fm(rows.reduce((s, r) => s + (r.util || 0), 0))}) no es el margen del Dashboard de Terminación, que mide solo lo que pasó dentro de la campaña.</div>`; // v319
+  S._cmpExport318 = { cab: ['Indicador'].concat(rows.map(r => r.r.nombre + (r.fechaCierre317 ? ' (terminado)' : ''))), filas: exp318, corte: corteComp, campana: campNomCmp };
   h += `<div style="font-size:11px;color:var(--muted);margin-top:6px">💡 La suma de "Cesión/compra externa" de todos los corrales debe coincidir con "Stock inicial + Cesiones de Recría" del Dashboard. La "Cesión interna recibida" y la "Cesión enviada" son las dos caras de un mismo traslado entre corrales propios — sus totales deben ser iguales entre sí (se cancelan solas en el Dashboard, por eso ahí no aparecen). Mismo criterio en kilos: "Kg cedidos" de un corral debe ser igual a los "Kg ingresados" que ese mismo traslado le sumó al corral que lo recibió.</div>`;
   h += `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;flex-wrap:wrap;gap:8px">
     <div style="font-size:11px;color:var(--muted)">Los valores en <span style="color:var(--green);font-weight:700">verde</span> indican el mejor resultado del indicador entre corrales. Los valores en <span style="color:var(--red);font-weight:700">rojo</span> son pérdida.</div>
@@ -13872,431 +13940,232 @@ function buildEngordeComparacion_(rodeosEngTodos, fm) {
   return h;
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+// v319 -- PROYECCIONES DE TERMINACIÓN (Crist, 05/12/2026). Antes la fecha de
+// salida se contaba desde la ÚLTIMA PESADA ("en 15 días" con una fecha ya
+// pasada) y Proyección de Costos usaba el precio promedio de todas las compras
+// y solo los productos "activos" del corral (el acumulado no coincidía con la
+// Comparación). Ahora:
+//  · peso de HOY estimado = última pesada + ganancia diaria × días desde la pesada;
+//  · días que faltan contados desde hoy; si ya llegó, se dice desde cuándo (aprox.);
+//  · lo ya gastado sale de calcDetalleCorralEng_ (MISMO número que la Comparación:
+//    precio del día de cada consumo, todos los productos);
+//  · lo que falta se proyecta con el consumo de los últimos 30 días de los
+//    productos activos del corral, al último precio de compra; remedios aparte.
+// ═══════════════════════════════════════════════════════════════════════
+function egProyeccion319_(rid, pesoObj, corte) {
+  const hoy = corte || today();
+  const pes = egPesadas_(rid).filter(p => (p.fecha || '') <= hoy);
+  const ultima = pes.length ? pes[pes.length - 1] : null;
+  const gd = egGanDiaria_(rid);
+  const r = { ultima, gd, kgPesada: ultima ? Number(ultima.peso_prom_kg) || 0 : null, fechaPesada: ultima ? String(ultima.fecha).slice(0, 10) : null, kgHoy: null, yaAlcanzo: false, fechaAlcanzo: null, diasRest: null, fechaSalida: null };
+  if (!ultima || !r.kgPesada) return r;
+  const diasDesdePesada = Math.max(0, Math.round((new Date(hoy + 'T00:00:00') - new Date(r.fechaPesada + 'T00:00:00')) / 86400000));
+  r.kgHoy = r.kgPesada + (gd && gd > 0 ? gd * diasDesdePesada : 0);
+  if (r.kgHoy >= pesoObj) {
+    r.yaAlcanzo = true; r.diasRest = 0;
+    if (gd && gd > 0 && r.kgPesada < pesoObj) {
+      const d = new Date(r.fechaPesada + 'T00:00:00'); d.setDate(d.getDate() + Math.ceil((pesoObj - r.kgPesada) / gd));
+      r.fechaAlcanzo = d.toISOString().slice(0, 10);
+    } else r.fechaAlcanzo = r.fechaPesada;
+    return r;
+  }
+  if (gd && gd > 0) {
+    r.diasRest = Math.ceil((pesoObj - r.kgHoy) / gd);
+    const d = new Date(hoy + 'T00:00:00'); d.setDate(d.getDate() + r.diasRest);
+    r.fechaSalida = d.toISOString().slice(0, 10);
+  }
+  return r;
+}
+// Consumo de los últimos 30 días por producto (solo productos activos del corral),
+// separado en alimento / veterinaria, proyectado a N días al último precio.
+function egInsumosProyeccion319_(rid, dias, corte) {
+  const hoy = corte || today();
+  const d30 = new Date(hoy + 'T00:00:00'); d30.setDate(d30.getDate() - 30);
+  const f30 = d30.toISOString().slice(0, 10);
+  const prods = (S.catalogs && S.catalogs.productos) || [];
+  const porProd = {};
+  egConsumos_(rid, hoy).forEach(c => {
+    const pid = String(c.producto_id);
+    const prod = prods.find(p => String(p.producto_id) === pid) || {};
+    const q = porProd[pid] || (porProd[pid] = { pid, nombre: prod.nombre || ('Producto ' + pid), unidad: prod.unidad || '', esVet: ciEsVet_(prod), acum: 0, cant30: 0, activo: egEsProductoActivo_(rid, pid, hoy) });
+    const cant = Number(c.cantidad) || 0;
+    q.acum += cant * egPrecioVigenteProducto_(pid, c.fecha);
+    if ((c.fecha || '') >= f30) q.cant30 += cant;
+  });
+  const filas = Object.values(porProd).map(q => {
+    q.diaria = q.activo ? q.cant30 / 30 : 0;
+    q.precio = egPrecioVigenteProducto_(q.pid, hoy);
+    q.cantProy = Math.round(q.diaria * (dias || 0) * 100) / 100;
+    q.costoProy = q.cantProy * q.precio;
+    return q;
+  }).sort((a, b) => (a.esVet - b.esVet) || (b.acum - a.acum));
+  return filas;
+}
+function egPrecioVentaProy319_(r, cfg, kg) {
+  const p = Number(cfg.precioProyectado || 0) || Number(cfg.precioStock || 0);
+  if (p > 0) return { porKg: p, origen: 'precio estimado del corral' };
+  const v = kg > 0 ? valorizarRodeo_(r, 1, kg) / kg : 0;
+  return { porKg: v, origen: 'precio del mes de la categoría' };
+}
+
 function buildEngordeProyeccion_(rodeoId, fm) {
-  // Con "Todos los corrales" (sin rodeoId puntual), los cerrados (stock 0) no se
-  // muestran acá — no tiene sentido proyectar una fecha de salida para un corral
-  // que ya está vacío. Si entrás a uno puntual desde el selector, igual no debería
-  // pasar porque ya no aparece como opción — pero por las dudas se filtra acá también.
   const corteProy = S._corteEng || today();
   const stockProy = stockPorRodeoACorte_(corteProy);
-  const rodeosEng = rodeosEngordeValidos_().filter(r => (stockProy[String(r.rodeo_id)]||0) > 0);
+  const rodeosEng = rodeosEngordeValidos_().filter(r => (stockProy[String(r.rodeo_id)] || 0) > 0);
   let h = '';
-  (rodeoId ? [rodeosTodos().find(r=>String(r.rodeo_id)===String(rodeoId))] : rodeosEng).filter(Boolean).forEach(r => {
+  (rodeoId ? [rodeosTodos().find(r => String(r.rodeo_id) === String(rodeoId))] : rodeosEng).filter(Boolean).forEach(r => {
     const rid = r.rodeo_id;
     const cfg = egConfig_(rid);
-    const stk = egStock_(rid);
-    const pes = egPesadas_(rid);
-    const ultima = pes.length ? pes[pes.length-1] : null;
+    const stk = Math.max(0, stockProy[String(rid)] || 0);
     const fi = egFechaIngreso_(rid);
-    const dias = fi ? Math.round((new Date()-new Date(fi))/86400000) : null;
+    const dias = fi ? Math.round((new Date(corteProy + 'T00:00:00') - new Date(String(fi).slice(0, 10) + 'T00:00:00')) / 86400000) : null;
     const pesoObj = Number(cfg.pesoObjetivo || 520);
     const precioP = Number(cfg.precioProyectado || 0);
-    const kgActual = ultima ? Number(ultima.peso_prom_kg) : null;
-    const gd = egGanDiaria_(rid);
-    const yaAlcanzo = kgActual !== null && kgActual >= pesoObj;
-    const diasRest = !yaAlcanzo && gd && gd>0 && kgActual!==null ? Math.ceil((pesoObj-kgActual)/gd) : null;
-    const fechaSalida = diasRest!==null&&ultima ? (() => { const d=new Date(ultima.fecha); d.setDate(d.getDate()+diasRest); return d.toISOString().slice(0,10); })() : null;
-    const border = yaAlcanzo?'var(--green)':(fechaSalida?'var(--blue-text)':'var(--border)');
-
+    const p = egProyeccion319_(rid, pesoObj, corteProy);
+    const border = p.yaAlcanzo ? 'var(--green)' : (p.fechaSalida ? 'var(--blue-text)' : 'var(--border)');
     h += `<div class="panel" style="border-left:4px solid ${border};margin-bottom:12px">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px">
-        <div><div style="font-weight:700;font-size:15px">${r.nombre}</div><div style="font-size:12px;color:var(--muted)">${fn(stk,0)} animales${dias!==null?' · '+dias+' días':''}</div></div>
+        <div><div style="font-weight:700;font-size:15px">${r.nombre}</div><div style="font-size:12px;color:var(--muted)">${fn(stk, 0)} animales${dias !== null ? ' · ' + dias + ' días en corral' : ''}</div></div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px">
           <label>Peso objetivo (kg):</label>
           <input type="number" id="eg-proj-peso-${rid}" value="${pesoObj}" min="1" step="1" style="width:80px;padding:4px 8px;border:1px solid var(--border);border-radius:6px">
           <label>Precio estimado $/kg:</label>
-          <input type="number" id="eg-proj-precio-${rid}" value="${precioP||''}" placeholder="$ / kg" min="0" step="1" style="width:100px;padding:4px 8px;border:1px solid var(--border);border-radius:6px">
+          <input type="number" id="eg-proj-precio-${rid}" value="${precioP || ''}" placeholder="$ / kg" min="0" step="1" style="width:100px;padding:4px 8px;border:1px solid var(--border);border-radius:6px">
           <button class="btn btn-secondary" id="eg-proj-save-${rid}" data-rodeo="${rid}" style="padding:4px 12px;font-size:12px">✓</button>
         </div>
       </div>`;
-    if (!ultima) {
-      h += `<div class="empty-state">Sin pesadas. Registrá al menos una para calcular la proyección.</div>`;
-    } else if (yaAlcanzo) {
-      h += `<div style="background:var(--green-bg);border-radius:8px;padding:12px;margin-bottom:10px"><div style="font-weight:700;color:var(--green-text)">✅ Peso objetivo alcanzado — ${fn(kgActual,1)} kg</div></div>
-      <div class="kpi-grid">
-        <div class="kpi"><div class="kpi-label">Kg totales a vender</div><div class="kpi-val">${fn(stk*kgActual,0)} kg</div><div class="kpi-sub">${fn(stk,0)} × ${fn(kgActual,1)} kg</div></div>
-        ${precioP>0?`<div class="kpi"><div class="kpi-label">Ingreso proyectado</div><div class="kpi-val kpi-pos">${fm(stk*kgActual*precioP)}</div></div>`:''}
+    if (!p.ultima) {
+      h += `<div class="empty-state">Sin pesadas. Registrá al menos una para calcular la proyección.</div></div>`;
+      return;
+    }
+    const pesoTxt = `<div class="kpi"><div class="kpi-icon">⚖️</div><div class="kpi-label">Peso estimado hoy</div><div class="kpi-val">${fn(p.kgHoy, 0)} kg</div><div class="kpi-sub">última pesada ${fn(p.kgPesada, 0)} kg el ${fd(p.fechaPesada)}${p.gd ? ' + ' + fn(p.gd, 3) + ' kg/día' : ''}</div></div>`;
+    if (p.yaAlcanzo) {
+      const kgV = stk * p.kgHoy;
+      h += `<div style="background:var(--green-bg);border-radius:8px;padding:12px;margin-bottom:10px"><div style="font-weight:700;color:var(--green-text)">✅ Ya alcanzó el peso objetivo de ${fn(pesoObj, 0)} kg${p.fechaAlcanzo ? ' — aprox. desde el ' + fd(p.fechaAlcanzo) : ''}</div>
+        <div style="font-size:12px;color:var(--green-text);margin-top:2px">Listo para vender. Conviene pesar para confirmar.</div></div>
+      <div class="kpi-grid">${pesoTxt}
+        <div class="kpi"><div class="kpi-icon">🐄</div><div class="kpi-label">Kg totales a vender (hoy)</div><div class="kpi-val">${fn(kgV, 0)} kg</div><div class="kpi-sub">${fn(stk, 0)} × ${fn(p.kgHoy, 0)} kg</div></div>
+        ${precioP > 0 ? `<div class="kpi"><div class="kpi-icon">💵</div><div class="kpi-label">Ingreso proyectado</div><div class="kpi-val kpi-pos">${fm(kgV * precioP)}</div></div>` : ''}
       </div>`;
-    } else if (fechaSalida) {
+    } else if (p.fechaSalida) {
       h += `<div class="kpi-grid">
-        <div class="kpi"><div class="kpi-icon">📅</div><div class="kpi-label">Fecha estimada de salida</div><div class="kpi-val kpi-pos" style="font-size:18px">${fd(fechaSalida)}</div><div class="kpi-sub">en ${diasRest} días</div></div>
-        <div class="kpi"><div class="kpi-icon">⚖️</div><div class="kpi-label">Peso actual → objetivo</div><div class="kpi-val">${fn(kgActual,1)} → ${fn(pesoObj,0)} kg</div><div class="kpi-sub">faltan ${fn(pesoObj-kgActual,1)} kg/animal</div></div>
-        <div class="kpi"><div class="kpi-icon">📈</div><div class="kpi-label">GDP</div><div class="kpi-val">${fn(gd,3)} kg/día</div></div>
-        <div class="kpi"><div class="kpi-icon">🐄</div><div class="kpi-label">Kg totales al vender</div><div class="kpi-val">${fn(stk*pesoObj,0)} kg</div></div>
-        ${precioP>0?`<div class="kpi"><div class="kpi-icon">💵</div><div class="kpi-label">Ingreso proyectado</div><div class="kpi-val kpi-pos">${fm(stk*pesoObj*precioP)}</div></div>`:''}
+        <div class="kpi"><div class="kpi-icon">📅</div><div class="kpi-label">Fecha estimada de salida</div><div class="kpi-val kpi-pos" style="font-size:18px">${fd(p.fechaSalida)}</div><div class="kpi-sub">en ${p.diasRest} días (desde hoy)</div></div>
+        ${pesoTxt}
+        <div class="kpi"><div class="kpi-icon">🎯</div><div class="kpi-label">Falta para el objetivo</div><div class="kpi-val">${fn(pesoObj - p.kgHoy, 0)} kg</div><div class="kpi-sub">por animal, hasta ${fn(pesoObj, 0)} kg</div></div>
+        <div class="kpi"><div class="kpi-icon">🐄</div><div class="kpi-label">Kg totales al vender</div><div class="kpi-val">${fn(stk * pesoObj, 0)} kg</div></div>
+        ${precioP > 0 ? `<div class="kpi"><div class="kpi-icon">💵</div><div class="kpi-label">Ingreso proyectado</div><div class="kpi-val kpi-pos">${fm(stk * pesoObj * precioP)}</div></div>` : ''}
       </div>`;
-      // ── Insumos necesarios para llegar al peso objetivo ──
-      h += buildProyeccionInsumos_(rid, diasRest, fm);
+      h += buildProyeccionInsumos_(rid, p.diasRest, fm);
     } else {
-      h += `<div class="empty-state">No se puede proyectar. Necesitás al menos una pesada y un GDP positivo.</div>`;
+      h += `<div class="kpi-grid">${pesoTxt}</div><div class="empty-state">No se puede proyectar la fecha: falta la ganancia diaria (hace falta una pesada después del ingreso).</div>`;
     }
     h += '</div>';
   });
-  return h;
+  return h || '<div class="empty-state"><span class="ico">◌</span><div class="msg">No hay corrales con hacienda.</div></div>';
 }
 
 function buildProyeccionInsumos_(rodeoId, diasRestantes, fm) {
-  const productos = (S.catalogs && S.catalogs.productos) || [];
-  const consumosTodos = egConsumos_(rodeoId);
-  if (!consumosTodos.length) return '';
-
-  const hoy = today();
-  const hace30 = new Date(hoy); hace30.setDate(hace30.getDate() - 30);
-  const f30 = hace30.toISOString().slice(0,10);
-  const cons30 = consumosTodos.filter(c => c.fecha >= f30);
-  if (!cons30.length) return '';
-
-  const prodIds = [...new Set(cons30.map(c => c.producto_id))];
-  if (!prodIds.length) return '';
-
-  let h = `<div class="section-label" style="margin-top:18px">🌿 Insumos necesarios para llegar al peso objetivo</div>`;
-  h += `<div class="tw"><table class="dt"><thead><tr>
-    <th>Alimento / Insumo</th>
-    <th class="tc">Consumo diario<br><span style="font-weight:400;font-size:10px">(prom. 30 días)</span></th>
-    <th class="tc">Cantidad necesaria<br><span style="font-weight:400;font-size:10px">${diasRestantes} días</span></th>
-    <th class="tc">Costo unitario prom.</th>
-    <th class="tc">Costo proyectado</th>
-  </tr></thead><tbody>`;
-
-  let totalCosto = 0;
-  const resumen = [];
-
-  prodIds.forEach(pid => {
-    const prod = productos.find(p => String(p.producto_id) === String(pid));
-    const nombre = prod?.nombre || ('Producto ' + pid);
-    const unidad = prod?.unidad || '';
-    const costoUnit = egCostoPromProducto_(pid);
-    const cant30 = cons30.filter(c => String(c.producto_id) === String(pid)).reduce((s,c) => s + (Number(c.cantidad)||0), 0);
-    const cantDiaria = cant30 / 30;
-    const cantNecesaria = Math.round(cantDiaria * diasRestantes);
-    const costoTotal = Math.round(cantNecesaria * costoUnit);
-    totalCosto += costoTotal;
-    resumen.push({ nombre, unidad, cantNecesaria, cantDiaria });
-
-    h += `<tr>
-      <td><span class="pill pill-green" style="font-size:11px">${nombre}</span></td>
-      <td class="tc" style="color:var(--text2)">${fn(cantDiaria,1)} ${unidad}/día</td>
-      <td class="tc"><strong style="color:var(--gold-text)">${fn(cantNecesaria)} ${unidad}</strong></td>
-      <td class="tc" style="color:var(--text2)">${costoUnit > 0 ? fm(costoUnit) + '/' + unidad : '—'}</td>
-      <td class="tc"><strong>${costoUnit > 0 ? fm(costoTotal) : '—'}</strong></td>
-    </tr>`;
-  });
-
-  h += `<tr style="background:var(--bg2);font-weight:700">
-    <td><strong>Total</strong></td>
-    <td class="tc">—</td>
-    <td class="tc">—</td>
-    <td class="tc">—</td>
-    <td class="tc"><strong style="color:var(--clay-text)">${fm(totalCosto)}</strong></td>
-  </tr>`;
-  h += '</tbody></table></div>';
-
-  // Cartel resumen tipo "stock a acopiar"
-  const items = resumen.filter(x => x.cantNecesaria > 0).map(x => `<strong>${fn(x.cantNecesaria)} ${x.unidad}</strong> de ${x.nombre}`).join(' &nbsp;·&nbsp; ');
-  if (items) {
-    h += `<div style="background:var(--gold-bg);border-radius:8px;padding:10px 16px;font-size:12.5px;color:var(--gold-text);margin-top:8px;line-height:1.7">
-      📦 <strong>Stock a acopiar:</strong> ${items}
-      <span style="margin-left:8px;color:var(--text3);font-size:11px">· basado en consumo de los últimos 30 días</span>
-    </div>`;
-  }
-
+  const filas = egInsumosProyeccion319_(rodeoId, diasRestantes).filter(q => !q.esVet && q.activo && q.cantProy > 0);
+  if (!filas.length) return `<div style="font-size:12px;color:var(--text3);margin-top:8px">Sin consumos de alimento en los últimos 30 días para proyectar.</div>`;
+  let h = `<div class="section-label" style="margin-top:14px">🌿 Alimento necesario para llegar al peso objetivo (${diasRestantes} días)</div>
+    <div class="tw"><table class="dt"><thead><tr><th>Alimento</th><th class="tc">Consumo diario<br><span style="font-weight:400;font-size:10px">(prom. últimos 30 días)</span></th><th class="tc">Cantidad necesaria</th><th class="tc">Precio (última compra)</th><th class="tc">Costo proyectado</th></tr></thead><tbody>`;
+  let tot = 0;
+  filas.forEach(q => { tot += q.costoProy; h += `<tr><td><span class="pill pill-green" style="font-size:11px">${q.nombre}</span></td><td class="tc">${fn(q.diaria, 1)} ${q.unidad}/día</td><td class="tc" style="color:var(--gold-text);font-weight:600">${fn(q.cantProy, 0)} ${q.unidad}</td><td class="tc">${fm(q.precio)}/${q.unidad || 'u.'}</td><td class="tc"><strong>${fm(q.costoProy)}</strong></td></tr>`; });
+  h += `<tr style="background:var(--bg2);font-weight:700"><td>Total</td><td></td><td></td><td></td><td class="tc">${fm(tot)}</td></tr></tbody></table></div>
+    <div style="background:var(--gold-bg);border-radius:8px;padding:10px 14px;font-size:12px;color:var(--gold-text);margin-top:8px">📦 <strong>Stock a acopiar:</strong> ${filas.map(q => fn(q.cantProy, 0) + ' ' + q.unidad + ' de ' + q.nombre).join(' · ')}</div>`;
   return h;
 }
 
-function buildEngordeCierre_(rodeoId, fm) {
-  // Mismo criterio que Proyección de Salidas: los corrales cerrados (stock 0) no
-  // se muestran en "Todos los corrales" — van a Historial.
-  const corteCierre = S._corteEng || today();
-  const stockCierre = stockPorRodeoACorte_(corteCierre);
-  const rodeosEng = rodeosEngordeValidos_().filter(r => (stockCierre[String(r.rodeo_id)]||0) > 0);
-  const campFiltro = S._engCampoFiltro || '';
-  const rodeosEngFilt = campFiltro ? rodeosEng.filter(r=>String(r.campo_id)===String(campFiltro)) : rodeosEng;
-  const lista = rodeoId ? [rodeosTodos().find(r=>String(r.rodeo_id)===String(rodeoId))].filter(Boolean) : rodeosEngFilt;
-  if (!lista.length) return '<div class="empty-state"><span class="ico">◌</span><div class="msg">No hay corrales de Engorde.</div></div>';
-  let h = '';
-  lista.forEach(r => {
-    const rid = r.rodeo_id;
-    const stk = egStock_(rid);
-    const cfg = egConfig_(rid);
-    const fi = egFechaIngreso_(rid);
-    const pesoObj = Number(cfg.pesoObjetivo||520);
-    const pes = egPesadas_(rid);
-    const ultima = pes.length ? pes[pes.length-1] : null;
-    const gd = egGanDiaria_(rid);
-    const kgActual = ultima ? Number(ultima.peso_prom_kg) : null;
-    // Fecha salida
-    let fSalida = null;
-    if (kgActual && gd && gd>0 && kgActual<pesoObj) {
-      const diasR = Math.ceil((pesoObj-kgActual)/gd);
-      const d = new Date(ultima.fecha); d.setDate(d.getDate()+diasR);
-      fSalida = d.toISOString().slice(0,10);
-    }
-    const hoy = today();
-    const diasHastaSalida = fSalida ? Math.max(0, Math.round((new Date(fSalida)-new Date(hoy))/86400000)) : null;
-    const caAcum = egCostoAlim_(rid, null, null, 'ARS');
-    const cc = egCostoCompra_(rid, false, 'ARS');
-    const hace30 = new Date(hoy); hace30.setDate(hace30.getDate()-30);
-    const f30 = hace30.toISOString().slice(0,10);
-    const todosConsumos = egConsumos_(rid);
-    const cons30 = todosConsumos.filter(c => c.fecha >= f30);
-    const costo30 = cons30.reduce((s,c) => s+(Number(c.cantidad)||0)*egCostoPromProducto_(c.producto_id), 0);
-    // costoDiario solo para mostrar en KPI (referencia)
-    let costoDiario;
-    if (costo30 > 0) {
-      costoDiario = costo30 / 30;
-    } else if (todosConsumos.length && fi) {
-      const diasTotales = Math.max(1, Math.round((new Date(hoy)-new Date(fi))/86400000));
-      costoDiario = caAcum / diasTotales;
-    } else {
-      costoDiario = 0;
-    }
-    // costoProyect y caAcumActivos calculados desde productos activos (misma lógica que la tabla → siempre coinciden)
-    let costoProyect = null;
-    let caAcumActivos = 0; // acumulado solo de productos activos (para que el KPI coincida con la tabla)
-    if (diasHastaSalida !== null) {
-      const prodIdsCalc = [...new Set(todosConsumos.map(c => c.producto_id))];
-      let costoProyectSum = 0;
-      prodIdsCalc.forEach(pid => {
-        if (!egEsProductoActivo_(rid, pid, fSalida || hoy)) return;
-        const costoUnit = egCostoPromProducto_(pid);
-        const cantAcumP = todosConsumos.filter(c => String(c.producto_id)===String(pid)).reduce((s,c)=>s+(Number(c.cantidad)||0),0);
-        caAcumActivos += cantAcumP * costoUnit;
-        const inactivoReg = egRodeoProductosTodos_().find(x => String(x.rodeo_id)===String(rid) && String(x.producto_id)===String(pid));
-        const fechaBajaRef = inactivoReg?.fecha_baja || hoy;
-        const cons30p = cons30.filter(c => String(c.producto_id)===String(pid) && String(c.fecha)<fechaBajaRef);
-        const cant30p = cons30p.reduce((s,c)=>s+(Number(c.cantidad)||0),0);
-        let cantDiaria = cant30p > 0 ? cant30p/30 : (fi ? cantAcumP/Math.max(1,Math.round((new Date(hoy)-new Date(fi))/86400000)) : 0);
-        if (diasHastaSalida > 0) costoProyectSum += Math.round(cantDiaria * diasHastaSalida) * costoUnit;
-      });
-      costoProyect = Math.round(costoProyectSum);
-    }
-    const costoTotalCierre = costoProyect !== null ? caAcumActivos + costoProyect : null;
-    const costoFinal = costoTotalCierre !== null ? cc + costoTotalCierre : null;
-    // caAcum sigue disponible para cálculos históricos completos si se necesita
-    const stkP = Number(cfg.precioStock||0);
-    const ivProyect = stkP>0 ? stk*pesoObj*stkP : null;
-    const ivVentas = egIngVentas_(rid, 'ARS');
-    const ivTotal = ivProyect!==null ? ivVentas+ivProyect : null;
-    const utilProyect = ivTotal!==null&&costoFinal!==null ? ivTotal-costoFinal : null;
-    const border = utilProyect!==null?(utilProyect>=0?'var(--green)':'var(--red)'):'var(--border)';
+// Cálculo completo de un corral para Proyección de Costos (también lo usa el consolidado)
+function egCierreCorral319_(r, corte, rodeosEngTodos) {
+  const rid = r.rodeo_id;
+  const cfg = egConfig_(rid);
+  const stk = Math.max(0, stockPorRodeoACorte_(corte)[String(rid)] || 0); // mismo stock que la Comparación
+  const pesoObj = Number(cfg.pesoObjetivo || 520);
+  const p = egProyeccion319_(rid, pesoObj, corte);
+  const d = calcDetalleCorralEng_(r, corte, rodeosEngTodos);   // ya gastado = mismo número que la Comparación
+  const dias = p.diasRest;                                        // 0 si ya llegó, null si no se puede proyectar
+  const ins = egInsumosProyeccion319_(rid, dias || 0, corte);
+  const alimProy = ins.filter(q => !q.esVet).reduce((s, q) => s + q.costoProy, 0);
+  const vetProy = ins.filter(q => q.esVet).reduce((s, q) => s + q.costoProy, 0);
+  const fi = egFechaIngreso_(rid);
+  const diasHechos = fi ? Math.max(1, Math.round((new Date(corte + 'T00:00:00') - new Date(String(fi).slice(0, 10) + 'T00:00:00')) / 86400000)) : 1;
+  const sueldoProy = dias ? d.sueldoProrr / diasHechos * dias : 0;
+  const kgSalida = p.yaAlcanzo ? (p.kgHoy || pesoObj) : pesoObj;
+  const pv = egPrecioVentaProy319_(r, cfg, kgSalida);
+  const ivStockProy = stk * kgSalida * pv.porKg;
+  const costoYa = d.cc + d.ca + d.sueldoProrr;
+  const costoFalta = alimProy + vetProy + sueldoProy;
+  const ingresos = d.iv + (d.cesEnv || 0) + ivStockProy;
+  return { r, rid, cfg, stk, pesoObj, p, d, dias, ins, alimProy, vetProy, sueldoProy, kgSalida, pv, ivStockProy, costoYa, costoFalta, costoTotal: costoYa + costoFalta, ingresos, util: dias === null ? null : ingresos - costoYa - costoFalta };
+}
 
+function buildEngordeCierre_(rodeoId, fm) {
+  const corte = S._corteEng || today();
+  const stockC = stockPorRodeoACorte_(corte);
+  const todos = rodeosEngordeValidos_();
+  const rodeosEng = todos.filter(r => (stockC[String(r.rodeo_id)] || 0) > 0);
+  const campFiltro = S._engCampoFiltro || '';
+  const filt = campFiltro ? rodeosEng.filter(r => String(r.campo_id) === String(campFiltro)) : rodeosEng;
+  const lista = rodeoId ? [rodeosTodos().find(r => String(r.rodeo_id) === String(rodeoId))].filter(Boolean) : filt;
+  if (!lista.length) return '<div class="empty-state"><span class="ico">◌</span><div class="msg">No hay corrales con hacienda.</div></div>';
+  const calcs = lista.map(r => egCierreCorral319_(r, corte, todos));
+  let h = '';
+  calcs.forEach(c => {
+    const { r, p, d } = c;
+    const border = c.util === null ? 'var(--border)' : (c.util >= 0 ? 'var(--green)' : 'var(--red)');
+    const salidaTxt = !p.ultima ? 'sin pesadas' : p.yaAlcanzo ? `ya alcanzó ${fn(c.pesoObj, 0)} kg${p.fechaAlcanzo ? ' (aprox. ' + fd(p.fechaAlcanzo) + ')' : ''} — salida inmediata` : p.fechaSalida ? `${fd(p.fechaSalida)} (en ${p.diasRest} días)` : 'sin ganancia diaria';
     h += `<div class="panel" style="border-left:4px solid ${border};margin-bottom:12px">
       <div style="font-weight:700;font-size:15px;margin-bottom:4px">${r.nombre}</div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Salida proyectada: <strong>${fSalida?fd(fSalida):'sin datos'}</strong>${diasHastaSalida!==null?' ('+diasHastaSalida+' días)':''}</div>`;
-    if (diasHastaSalida===null) {
-      h += '<div class="empty-state">Sin proyección disponible. Necesitás pesadas registradas.</div>';
-    } else {
-      h += `<div class="kpi-grid" style="margin-bottom:8px">
-        <div class="kpi"><div class="kpi-icon">🌿</div><div class="kpi-label">Alim. acumulada (ya gastado)</div><div class="kpi-val">${fm(caAcumActivos)}</div><div class="kpi-sub">hasta hoy</div></div>
-        <div class="kpi"><div class="kpi-icon">📅</div><div class="kpi-label">Costo diario (últ. 30 días)</div><div class="kpi-val">${fm(costoDiario)}</div><div class="kpi-sub">${fm(costo30)} en 30 días</div></div>
-        <div class="kpi"><div class="kpi-icon">🔮</div><div class="kpi-label">Alim. proyectada (resta)</div><div class="kpi-val">${fm(costoProyect)}</div><div class="kpi-sub">${diasHastaSalida} días × ${fm(costoDiario)}/día</div></div>
-        <div class="kpi"><div class="kpi-icon">💲</div><div class="kpi-label">Total alim. al cierre</div><div class="kpi-val">${fm(costoTotalCierre)}</div><div class="kpi-sub">acumulado + proyectado</div></div>
-        <div class="kpi"><div class="kpi-icon">🛒</div><div class="kpi-label">Costo de compra</div><div class="kpi-val">${fm(cc)}</div></div>
-        <div class="kpi"><div class="kpi-icon">💲</div><div class="kpi-label">Costo total al cierre</div><div class="kpi-val">${fm(costoFinal)}</div><div class="kpi-sub">compra + alim. total</div></div>
-        ${ivProyect!==null?`<div class="kpi"><div class="kpi-icon">💵</div><div class="kpi-label">Ingreso proyectado stock</div><div class="kpi-val">${fm(ivProyect)}</div><div class="kpi-sub">${fn(stk,0)} × ${fn(pesoObj,0)} kg × ${fm(stkP)}/kg</div></div>`:''}
-        ${utilProyect!==null?`<div class="kpi"><div class="kpi-icon">${utilProyect>=0?'📈':'📉'}</div><div class="kpi-label">Utilidad proyectada al cierre</div><div class="kpi-val ${utilProyect>=0?'kpi-pos':'kpi-neg'}">${fm(utilProyect)}</div><div class="kpi-sub">ventas ya realizadas + stock</div></div>`:''}
-      </div>`;
-
-      // Desglose por alimento
-      const productos = (S.catalogs && S.catalogs.productos) || [];
-      const consumosTodos = egConsumos_(rid);
-      const prodIds = [...new Set(consumosTodos.map(c => c.producto_id))];
-
-      if (prodIds.length) {
-        h += `<div class="section-label" style="margin-top:16px">Desglose por alimento — proyección al cierre</div>`;
-        h += `<div class="tw"><table class="dt"><thead><tr>
-          <th>Alimento</th>
-          <th class="tc">Costo acumulado</th>
-          <th class="tc">Cant. diaria (30d)</th>
-          <th class="tc">Cant. proyectada</th>
-          <th class="tc">Costo proyectado</th>
-          <th class="tc">Total al cierre</th>
-        </tr></thead><tbody>`;
-
-        const stockNecesario = [];
-        let totalAcum = 0, totalProyect = 0, totalCierre = 0;
-
-        prodIds.forEach(pid => {
-          // Saltar si producto marcado como inactivo para este corral a la fecha proyectada
-          if (!egEsProductoActivo_(rid, pid, fSalida || hoy)) return;
-          const prod = productos.find(p => String(p.producto_id) === String(pid));
-          const costoUnit = egCostoPromProducto_(pid);
-          // Acumulado
-          const cantAcum = consumosTodos.filter(c => String(c.producto_id) === String(pid)).reduce((s,c) => s+(Number(c.cantidad)||0), 0);
-          const costoAcum = cantAcum * costoUnit;
-          // Diario últimos 30 días — solo desde fecha de baja hacia atrás si hay fecha
-          const inactivoReg = egProductosInactivos_(rid).find(x => String(x.producto_id) === String(pid));
-          const fechaBajaRef = inactivoReg?.fecha_baja || hoy;
-          const cons30prod = cons30.filter(c => String(c.producto_id) === String(pid) && String(c.fecha) < fechaBajaRef);
-          const cant30 = cons30prod.reduce((s,c) => s+(Number(c.cantidad)||0), 0);
-          // Si no hay datos en 30 días, usar promedio histórico del producto
-          let cantDiaria;
-          if (cant30 > 0) {
-            cantDiaria = cant30 / 30;
-          } else if (fi) {
-            const consumosAntsBaja = consumosTodos.filter(c => String(c.producto_id) === String(pid) && String(c.fecha) < fechaBajaRef);
-            const cantAcumAnte = consumosAntsBaja.reduce((s,c) => s+(Number(c.cantidad)||0), 0);
-            const diasTotales = Math.max(1, Math.round((new Date(hoy)-new Date(fi))/86400000));
-            cantDiaria = cantAcumAnte / diasTotales;
-          } else {
-            cantDiaria = 0;
-          }
-          // Proyectado
-          const cantProyect = Math.round(cantDiaria * diasHastaSalida);
-          const costoP = Math.round(cantProyect * costoUnit);
-          const total = costoAcum + costoP;
-
-          totalAcum += costoAcum;
-          totalProyect += costoP;
-          totalCierre += total;
-
-          if (cantProyect > 0) stockNecesario.push(`${fn(cantProyect)} ${prod?.unidad||''} de ${prod?.nombre||'Prod '+pid}`);
-
-          h += `<tr>
-            <td><span class="pill pill-green" style="font-size:11px">${prod?.nombre||'Producto '+pid}</span></td>
-            <td class="tc">${fm(costoAcum)}</td>
-            <td class="tc" style="color:var(--text2)">${fn(cantDiaria,1)} ${prod?.unidad||''}/día</td>
-            <td class="tc" style="color:var(--gold-text);font-weight:600">${fn(cantProyect)} ${prod?.unidad||''}</td>
-            <td class="tc" style="color:var(--gold-text);font-weight:600">${fm(costoP)}</td>
-            <td class="tc"><strong>${fm(total)}</strong></td>
-          </tr>`;
-        });
-
-        h += `<tr style="background:var(--bg2);font-weight:700">
-          <td><strong>Total</strong></td>
-          <td class="tc"><strong>${fm(totalAcum)}</strong></td>
-          <td class="tc">—</td>
-          <td class="tc">—</td>
-          <td class="tc" style="color:var(--gold-text)"><strong>${fm(totalProyect)}</strong></td>
-          <td class="tc"><strong>${fm(totalCierre)}</strong></td>
-        </tr>`;
-        h += '</tbody></table></div>';
-
-        if (stockNecesario.length) {
-          h += `<div style="background:var(--gold-bg);border-radius:8px;padding:10px 14px;font-size:12px;color:var(--gold-text);margin-top:8px">
-            📦 <strong>Stock necesario para el cierre:</strong> ${stockNecesario.join(' · ')}
-          </div>`;
-        }
-      }
+      <div style="font-size:12px;color:var(--muted);margin-bottom:12px">${fn(c.stk, 0)} animales · peso estimado hoy ${p.kgHoy ? fn(p.kgHoy, 0) + ' kg' : '—'} · salida: <strong>${salidaTxt}</strong></div>`;
+    if (c.dias === null) {
+      h += `<div class="empty-state">No se puede proyectar: ${!p.ultima ? 'cargá una pesada' : 'falta la ganancia diaria (una pesada después del ingreso)'}.</div></div>`;
+      return;
     }
+    h += `<div class="kpi-grid" style="margin-bottom:8px">
+        <div class="kpi"><div class="kpi-icon">🧾</div><div class="kpi-label">Ya gastado</div><div class="kpi-val">${fm(c.costoYa)}</div><div class="kpi-sub">entrada ${fm(d.cc)} · alim. y vet. ${fm(d.ca)} · sueldos ${fm(d.sueldoProrr)}</div></div>
+        <div class="kpi"><div class="kpi-icon">🔮</div><div class="kpi-label">Falta gastar</div><div class="kpi-val">${fm(c.costoFalta)}</div><div class="kpi-sub">${c.dias} días · alim. ${fm(c.alimProy)}${c.vetProy ? ' · vet. ' + fm(c.vetProy) : ''} · sueldos ${fm(c.sueldoProy)}</div></div>
+        <div class="kpi"><div class="kpi-icon">💲</div><div class="kpi-label">Costo total al cierre</div><div class="kpi-val">${fm(c.costoTotal)}</div></div>
+        <div class="kpi"><div class="kpi-icon">💵</div><div class="kpi-label">Ingresos al cierre</div><div class="kpi-val">${fm(c.ingresos)}</div><div class="kpi-sub">ventas hechas ${fm(d.iv)}${d.cesEnv ? ' + cesión enviada ' + fm(d.cesEnv) : ''} + stock ${fn(c.stk, 0)} × ${fn(c.kgSalida, 0)} kg × ${fm(c.pv.porKg)} (${c.pv.origen})</div></div>
+        <div class="kpi"><div class="kpi-icon">${c.util >= 0 ? '📈' : '📉'}</div><div class="kpi-label">Utilidad proyectada al cierre</div><div class="kpi-val ${c.util >= 0 ? 'kpi-pos' : 'kpi-neg'}">${fm(c.util)}</div><div class="kpi-sub">${c.stk + (d.cantIng || 0) ? fm(c.util / Math.max(1, d.cantIng)) + ' por cabeza ingresada' : ''}</div></div>
+      </div>`;
+    const tabla = (titulo, fs) => {
+      if (!fs.length) return '';
+      let t = `<div class="section-label" style="margin-top:14px">${titulo}</div><div class="tw"><table class="dt"><thead><tr><th>Producto</th><th class="tc">Ya gastado<br><span style="font-weight:400;font-size:10px">(precio del día de cada consumo)</span></th><th class="tc">Consumo diario<br><span style="font-weight:400;font-size:10px">(últimos 30 días)</span></th><th class="tc">Falta (cantidad)</th><th class="tc">Falta ($)</th><th class="tc">Total al cierre</th></tr></thead><tbody>`;
+      let a = 0, b = 0;
+      fs.forEach(q => { a += q.acum; b += q.costoProy; t += `<tr><td><span class="pill ${q.esVet ? 'pill-gray' : 'pill-green'}" style="font-size:11px">${q.nombre}</span>${!q.activo ? ' <span style="font-size:10px;color:var(--text3)">(dado de baja en el corral)</span>' : ''}</td><td class="tc">${fm(q.acum)}</td><td class="tc" style="color:var(--text2)">${q.diaria ? fn(q.diaria, 1) + ' ' + q.unidad + '/día' : '—'}</td><td class="tc" style="color:var(--gold-text);font-weight:600">${q.cantProy ? fn(q.cantProy, 0) + ' ' + q.unidad : '—'}</td><td class="tc" style="color:var(--gold-text);font-weight:600">${q.costoProy ? fm(q.costoProy) : '—'}</td><td class="tc"><strong>${fm(q.acum + q.costoProy)}</strong></td></tr>`; });
+      return t + `<tr style="background:var(--bg2);font-weight:700"><td>Total</td><td class="tc">${fm(a)}</td><td></td><td></td><td class="tc" style="color:var(--gold-text)">${fm(b)}</td><td class="tc">${fm(a + b)}</td></tr></tbody></table></div>`;
+    };
+    h += tabla('🌿 Alimentación', c.ins.filter(q => !q.esVet));
+    h += tabla('💉 Veterinaria', c.ins.filter(q => q.esVet));
+    const acopio = c.ins.filter(q => !q.esVet && q.cantProy > 0);
+    if (acopio.length) h += `<div style="background:var(--gold-bg);border-radius:8px;padding:10px 14px;font-size:12px;color:var(--gold-text);margin-top:8px">📦 <strong>Stock necesario hasta la salida:</strong> ${acopio.map(q => fn(q.cantProy, 0) + ' ' + q.unidad + ' de ' + q.nombre).join(' · ')}</div>`;
     h += '</div>';
   });
-
-  // Resumen consolidado si hay más de un corral
-  if (!rodeoId && lista.length > 1) {
-    let totCaAcum=0, totCostoProyect=0, totCostoFinal=0, totIvProyect=0, totUtil=0, countUtil=0;
-    // Mapa de insumos consolidado: pid -> { nombre, unidad, cantProyect, costoUnit }
-    const insumosMap = {};
-    const productos = (S.catalogs && S.catalogs.productos) || [];
-    lista.forEach(r => {
-      const rid = r.rodeo_id;
-      const stk = egStock_(rid);
-      const cfg = egConfig_(rid);
-      const pesoObj = Number(cfg.pesoObjetivo||520);
-      const pes = egPesadas_(rid);
-      const ultima = pes.length ? pes[pes.length-1] : null;
-      const gd = egGanDiaria_(rid);
-      const kgActual = ultima ? Number(ultima.peso_prom_kg) : null;
-      const fi2 = egFechaIngreso_(rid);
-      let fSalida2 = null;
-      if (kgActual && gd && gd>0 && kgActual<pesoObj) {
-        const diasR = Math.ceil((pesoObj-kgActual)/gd);
-        const d = new Date(ultima.fecha); d.setDate(d.getDate()+diasR);
-        fSalida2 = d.toISOString().slice(0,10);
-      }
-      const diasHasta2 = fSalida2 ? Math.max(0,Math.round((new Date(fSalida2)-new Date(today()))/86400000)) : null;
-      const caAcum2 = egCostoAlim_(rid, null, null, 'ARS');
-      const cc2 = egCostoCompra_(rid, false, 'ARS');
-      const todosC2 = egConsumos_(rid);
-      const hace302 = new Date(today()); hace302.setDate(hace302.getDate()-30);
-      const f302 = hace302.toISOString().slice(0,10);
-      const cons302 = todosC2.filter(c=>c.fecha>=f302);
-      const pesoUlt2 = ultima ? Number(ultima.peso_prom_kg)||0 : 0;
-      const ivStk2 = valorizarRodeo_(r, stk, pesoObj>0?pesoObj:pesoUlt2);
-      totCaAcum += caAcum2;
-
-      // Calcular costoProyect2 sumando desde insumos (misma lógica que tabla → siempre coinciden)
-      let costoProyect2 = null;
-      if (diasHasta2 !== null && diasHasta2 > 0) {
-        const prodIds2 = [...new Set(todosC2.map(c => c.producto_id))];
-        let costoProyectCorral = 0;
-        prodIds2.forEach(pid => {
-          if (!egEsProductoActivo_(rid, pid, fSalida2 || today())) return;
-          const prod = productos.find(p => String(p.producto_id) === String(pid));
-          const costoUnit = egCostoPromProducto_(pid);
-          const cantAcum2 = todosC2.filter(c => String(c.producto_id) === String(pid)).reduce((s,c) => s+(Number(c.cantidad)||0), 0);
-          const cons30prod2 = cons302.filter(c => String(c.producto_id) === String(pid));
-          const cant30p2 = cons30prod2.reduce((s,c) => s+(Number(c.cantidad)||0), 0);
-          let cantDiaria2 = cant30p2 > 0 ? cant30p2/30 : (fi2 ? cantAcum2/Math.max(1,Math.round((new Date(today())-new Date(fi2))/86400000)) : 0);
-          const cantProyect2 = Math.round(cantDiaria2 * diasHasta2);
-          costoProyectCorral += cantProyect2 * costoUnit;
-          if (cantProyect2 > 0) {
-            const key = String(pid);
-            if (!insumosMap[key]) insumosMap[key] = { nombre: prod?.nombre||'Producto '+pid, unidad: prod?.unidad||'', cantProyect: 0, costoUnit };
-            insumosMap[key].cantProyect += cantProyect2;
-          }
-        });
-        costoProyect2 = Math.round(costoProyectCorral);
-      }
-      if (costoProyect2!==null) totCostoProyect += costoProyect2;
-      if (costoProyect2!==null) totCostoFinal += cc2 + caAcum2 + costoProyect2;
-      // OJO — mismo bug que egCostoCompra_/ivStock (ver comentarios ahí): esto
-      // se pre-convertía a moneda acá y de nuevo en fm() al mostrarlo, y
-      // mezclaba ARS crudo (egIngVentas_, cc2, caAcum2) con ya-convertido
-      // (ivStk2) en la misma resta. Ahora todo queda en ARS crudo.
-      totIvProyect += ivStk2;
-      const util2 = egIngVentas_(rid, 'ARS') + ivStk2 - (cc2+caAcum2+(costoProyect2||0));
-      totUtil += util2; countUtil++;
-    });
-
-    const mc = totUtil>=0?'var(--green)':'var(--red)';
-    const mb = totUtil>=0?'var(--green-bg)':'rgba(220,50,50,0.08)';
-    const insumosRows = Object.values(insumosMap).sort((a,b)=>b.cantProyect*b.costoUnit - a.cantProyect*a.costoUnit);
-    let insumosHtml = '';
-    if (insumosRows.length) {
-      insumosHtml += `<div class="section-label" style="margin-top:16px;margin-bottom:8px">📦 Insumos necesarios para el cierre — todos los corrales</div>`;
-      insumosHtml += `<div class="tw"><table class="dt"><thead><tr>
-        <th>Producto</th>
-        <th class="tc">Cantidad proyectada</th>
-        <th class="tc">Costo unit. prom.</th>
-        <th class="tc">Costo total</th>
-      </tr></thead><tbody>`;
-      let totCantCosto = 0;
-      insumosRows.forEach(ins => {
-        const costoTot = ins.cantProyect * ins.costoUnit;
-        totCantCosto += costoTot;
-        insumosHtml += `<tr>
-          <td><span class="pill pill-green" style="font-size:11px">${ins.nombre}</span></td>
-          <td class="tc" style="font-weight:700;font-size:14px;color:var(--gold)">${fn(ins.cantProyect)} ${ins.unidad}</td>
-          <td class="tc" style="color:var(--text2)">${fm(ins.costoUnit)}/${ins.unidad}</td>
-          <td class="tc"><strong>${fm(costoTot)}</strong></td>
-        </tr>`;
-      });
-      insumosHtml += `<tr style="background:var(--bg2);font-weight:700">
-        <td><strong>Total insumos</strong></td>
-        <td class="tc">—</td>
-        <td class="tc">—</td>
-        <td class="tc"><strong>${fm(totCantCosto)}</strong></td>
-      </tr>`;
-      insumosHtml += '</tbody></table></div>';
-    }
-
+  if (!rodeoId && calcs.length > 1) {
+    const ok = calcs.filter(c => c.util !== null);
+    const S_ = k => ok.reduce((s, c) => s + (typeof k === 'function' ? k(c) : c[k]), 0);
+    const totUtil = S_('util');
+    const mc = totUtil >= 0 ? 'var(--green)' : 'var(--red)', mb = totUtil >= 0 ? 'var(--green-bg)' : 'rgba(220,50,50,0.08)';
+    const insMap = {};
+    ok.forEach(c => c.ins.filter(q => !q.esVet && q.cantProy > 0).forEach(q => { const m = insMap[q.pid] || (insMap[q.pid] = { nombre: q.nombre, unidad: q.unidad, cant: 0, costo: 0 }); m.cant += q.cantProy; m.costo += q.costoProy; }));
+    const caja = (bg, lbl, v) => `<div style="background:${bg};border-radius:8px;padding:10px 16px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--text2)">${lbl}</div><div style="font-size:18px;font-weight:800">${fm(v)}</div></div>`;
     h += `<div class="panel" style="border-top:2px solid var(--border2);margin-top:8px">
-      <div class="panel-title">📊 Resumen consolidado — todos los corrales</div>
+      <div class="panel-title">📊 Resumen consolidado — ${ok.length} corrales${ok.length < calcs.length ? ' (' + (calcs.length - ok.length) + ' sin proyección no suman)' : ''}</div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
-        <div style="background:var(--clay-bg);border-radius:8px;padding:10px 16px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--clay-text)">Alim. acumulada</div><div style="font-size:18px;font-weight:700;color:var(--clay)">${fm(totCaAcum)}</div></div>
-        <div style="background:var(--gold-bg);border-radius:8px;padding:10px 16px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--gold-text)">Alim. proyectada</div><div style="font-size:18px;font-weight:700;color:var(--gold)">${fm(totCostoProyect)}</div></div>
-        <div style="background:var(--bg2);border-radius:8px;padding:10px 16px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--text2)">Costo total al cierre</div><div style="font-size:18px;font-weight:700">${fm(totCostoFinal)}</div></div>
-        <div style="background:var(--green-bg);border-radius:8px;padding:10px 16px"><div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--green-text)">Stock valorizado proyectado</div><div style="font-size:18px;font-weight:700;color:var(--green)">${fm(totIvProyect)}</div></div>
+        ${caja('var(--clay-bg)', 'Ya gastado', S_('costoYa'))}
+        ${caja('var(--gold-bg)', 'Falta gastar', S_('costoFalta'))}
+        ${caja('var(--bg2)', 'Costo total al cierre', S_('costoTotal'))}
+        ${caja('var(--green-bg)', 'Ingresos al cierre', S_('ingresos'))}
       </div>
-      <div style="background:${mb};border-radius:10px;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;margin-bottom:${insumosRows.length?'16px':'0'}">
+      <div style="background:${mb};border-radius:10px;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
         <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:${mc}">Utilidad proyectada consolidada</div>
-        <div style="font-size:28px;font-weight:800;color:${mc}">${totUtil>=0?'':'-'}${fm(Math.abs(totUtil))}</div>
+        <div style="font-size:28px;font-weight:800;color:${mc}">${fm(totUtil)}</div>
       </div>
-      ${insumosHtml}
+      ${Object.keys(insMap).length ? `<div style="font-size:12px;color:var(--gold-text)">📦 <strong>Alimento necesario entre todos los corrales:</strong> ${Object.values(insMap).map(m => fn(m.cant, 0) + ' ' + m.unidad + ' de ' + m.nombre + ' (' + fm(m.costo) + ')').join(' · ')}</div>` : ''}
     </div>`;
   }
-
   return h;
 }
 
@@ -14338,7 +14207,14 @@ function buildEngordeHistorial_(rodeosEng, fm) {
     // solo se contaba ing_ventas, dejando la utilidad falsamente negativa en los
     // corrales que se cierran por traslado interno.
     const ingTotalLote = l.ingVentas + (l.ingCesEnviada||0);
-    const util = ingTotalLote - l.costoCompra - l.costoAlim;
+    // v319 -- utilidad COMPLETA y en vivo (la misma de la Comparación: ventas + cesión
+    // enviada − entrada − alimentación − sueldos). La guardada al cerrar usaba una
+    // fórmula vieja (sin sueldos ni cesión enviada); se muestra abajo como referencia.
+    const rodeoLote319_ = rodeosTodos().find(r => String(r.rodeo_id) === l.rodeoId);
+    const det319_ = rodeoLote319_ ? calcDetalleCorralEng_(rodeoLote319_, today(), rodeosEng) : null;
+    const utilGuardada319_ = ingTotalLote - l.costoCompra - l.costoAlim;
+    const util = det319_ ? det319_.util : utilGuardada319_;
+    l._util319 = util; l._diasCab319 = det319_ && det319_.cantIng ? det319_.cantIng : (l.animales || 0);
     h += `<tr>
       <td><button class="btn-ghost btn-sm" style="font-size:12px" onclick="const d=document.getElementById('hist-det-${l.id}');d.style.display=d.style.display==='none'?'table-row':'none';this.textContent=d.style.display==='none'?'▶':'▼'">▶</button></td>
       <td><strong>${l.nombre}</strong></td>
@@ -14351,7 +14227,7 @@ function buildEngordeHistorial_(rodeosEng, fm) {
       <td class="tc">${l.conversionMS?fn(l.conversionMS,1)+' : 1':'—'}</td>
       <td class="tc">${fm(l.costoAlim)}</td>
       <td class="tc">${fm(ingTotalLote)}${l.ingCesEnviada>0?`<div style="font-size:10px;color:var(--text3)">incl. ${fm(l.ingCesEnviada)} cesión interna</div>`:''}</td>
-      <td class="tc" style="font-weight:700;color:${util>=0?'var(--green-text)':'var(--clay-text)'}">${fm(util)}</td>
+      <td class="tc" style="font-weight:700;color:${util>=0?'var(--green-text)':'var(--clay-text)'}">${fm(util)}${l._diasCab319 ? `<div style="font-size:10px;font-weight:400;color:var(--text3)">${fm(util / l._diasCab319)}/cab. · ${fm(util / l._diasCab319 / Math.max(1, dias))}/cab./día</div>` : ''}${det319_ && Math.abs(utilGuardada319_ - util) > 1 ? `<div style="font-size:10px;font-weight:400;color:var(--text3)" title="Calculada con la fórmula vieja, sin sueldos ni cesión enviada">al cierre: ${fm(utilGuardada319_)}</div>` : ''}</td>
       <td><button class="btn-del" data-del-lote="${l.id}">🗑</button></td>
     </tr>`;
     // Detalle expandible — calculado EN VIVO con calcDetalleCorralEng_ (los
@@ -14387,7 +14263,7 @@ function buildEngordeHistorial_(rodeosEng, fm) {
   h += '</tbody></table></div>';
   if (lotes.length>1) {
     const promGD = lotes.filter(l=>l.ganDiaria).reduce((s,l)=>s+l.ganDiaria,0)/lotes.filter(l=>l.ganDiaria).length;
-    const promUtil = lotes.reduce((s,l)=>s+(l.ingVentas+(l.ingCesEnviada||0)-l.costoCompra-l.costoAlim),0)/lotes.length;
+    const promUtil = lotes.reduce((s,l)=>s+(l._util319 !== undefined ? l._util319 : (l.ingVentas+(l.ingCesEnviada||0)-l.costoCompra-l.costoAlim)),0)/lotes.length; // v319
     h += `<div class="section-label" style="margin-top:16px">Promedios históricos (${lotes.length} lotes)</div>
     <div class="kpi-grid">
       <div class="kpi"><div class="kpi-icon">📈</div><div class="kpi-label">GDP prom.</div><div class="kpi-val">${fn(promGD,3)} kg/día</div></div>
@@ -26310,6 +26186,12 @@ function openEditModal(entity, idCol, id) {
     } else if (entity === 'mortandad' && k === 'ya_habia_parido') {
       fieldsHtml += `<div class="fg"><label>¿Era una vaca que ya había parido?</label>
         <select id="${fid}"><option value="" ${!item[k]?'selected':''}>No / no aplica</option><option value="Sí" ${String(item[k])==='Sí'?'selected':''}>Sí, ya había parido</option></select></div>`;
+    } else if (entity === 'movimientos' && k === 'tipo') {
+      // v319 -- Tipo de movimiento: lista cerrada (antes se tipeaba y "nacimiento" en minúscula no se reconocía)
+      const tiposM = ['Saldo inicial', 'Nacimiento', 'Traslado en bloque', 'Traslado individual'];
+      const actualT = String(item[k] || '');
+      fieldsHtml += `<div class="fg"><label>${labelText}</label>
+        <select id="${fid}">${tiposM.map(t => `<option value="${t}" ${actualT === t ? 'selected' : ''}>${t}</option>`).join('')}${actualT && !tiposM.includes(actualT) ? `<option value="${actualT.replace(/"/g, '&quot;')}" selected>${actualT} (actual)</option>` : ''}</select></div>`;
     } else if (entity === 'productos' && k === 'categoria') {
       // v301 -- categoría de producto: lista cerrada (antes texto libre → "Reproducción" no sumaba a Veterinaria)
       const cats = ['Alimentación', 'Veterinaria'];
