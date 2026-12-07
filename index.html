@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_326';
+const APP_VERSION = 'index_consolidado_4_6_155_327';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -3689,7 +3689,7 @@ function buildDashboard() {
         onchange="S._corteCria=this.value;render()">
       ${corteCria!==today()?`<button class="btn btn-ghost btn-sm" onclick="S._corteCria=null;render()" title="Volver a hoy">↺ Hoy</button>`:''}
     </div>
-    <button class="btn btn-secondary btn-sm" onclick="exportarAuditoriaCriaExcel_()" title="Descarga un Excel con cabezas y $ por rodeo, pariciones, destetes y el detalle crudo de movimientos, para revisar todo sin pasar de pantalla en pantalla">📊 Exportar auditoría a Excel</button>
+    <button class="btn btn-secondary btn-sm" onclick="${page === 'dashboard_costos' ? 'exportarCostosInsumos301_()' : 'exportarAuditoriaCriaExcel_()'}" title="Descarga en Excel lo que se ve en esta pantalla, con la campaña, el campo y la fecha de corte elegidos">📊 Exportar a Excel</button>
   </div>`;
 
   if (!campSelec) {
@@ -4914,7 +4914,7 @@ function buildCostosInsumos301_(p) {
           ${[['cria', 'Cría'], ['recria', 'Recría'], ['engorde', 'Terminación']].map(([k, l]) => `<option value="${k}" ${k === act ? 'selected' : ''}>${l}</option>`).join('')}
         </select>
       </div>
-      <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="exportarCostosInsumos301_()">📥 Excel</button>
+      ${p.actFija === 'engorde' ? `<button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="exportarCostosInsumos301_()">📊 Exportar a Excel</button>` : ''}
     </div>
   </div>`;
   // Totales por tipo
@@ -7277,6 +7277,7 @@ function hojaNoVanANacer_(XLSX, detalle, filtroTxt, st) {
   ws[XLSX.utils.encode_cell({r:1,c:0})].s = { alignment:{ wrapText:true, vertical:'top' } };
   for (let i = 0; i < n; i++) estilar(4 + i, st.row);
   for (let k = 0; k < 7; k++) estilar(4 + n + k, st.total);
+  for (let k = 0; k < 7; k++) ws['!merges'].push({ s: { r: 4 + n + k, c: 0 }, e: { r: 4 + n + k, c: 3 } }); // v327 -- el texto del total se lee entero
   ws['!ref'] = XLSX.utils.encode_range({ s:{r:0,c:0}, e:{r:4+n+6,c:NCOL-1} });
   ws['!autofilter'] = { ref: `A4:I${Math.max(5, rl)}` };
   return ws;
@@ -9455,7 +9456,7 @@ function buildRecriaDashboard() {
         onchange="S._corteRecria=this.value;render()">
       ${corteRecria!==today()?`<button class="btn btn-ghost btn-sm" onclick="S._corteRecria=null;render()" title="Volver a hoy">↺ Hoy</button>`:''}
     </div>
-    <button class="btn btn-secondary btn-sm" onclick="exportarAuditoriaRecriaExcel_()" title="Descarga un Excel con cabezas y $ por rodeo, más el detalle crudo de movimientos, para revisar todo sin pasar de pantalla en pantalla">📊 Exportar auditoría a Excel</button>
+    <button class="btn btn-secondary btn-sm" onclick="${page === 'recria_dashboard_costos' ? 'exportarCostosInsumos301_()' : 'exportarAuditoriaRecriaExcel_()'}" title="Descarga en Excel lo que se ve en esta pantalla, con la campaña, el campo y la fecha de corte elegidos">📊 Exportar a Excel</button>
   </div>`;
 
   // ── CAMPAÑA (Existencia recursiva) ───────────────────────────────────────
@@ -13049,7 +13050,7 @@ function buildEngordeDashboard_(rodeosEng, fm) {
         onchange="S._corteEng=this.value;render()">
       ${(S._corteEng||today())!==today()?`<button class="btn btn-ghost btn-sm" onclick="S._corteEng=null;render()" title="Volver a hoy">↺ Hoy</button>`:''}
     </div>
-    <button class="btn btn-secondary btn-sm" onclick="exportarAuditoriaEngordeExcel_()" title="Descarga un Excel con cabezas y $ por corral, más el detalle crudo de movimientos, para revisar todo sin pasar de pantalla en pantalla">📊 Exportar auditoría a Excel</button>
+    <button class="btn btn-secondary btn-sm" onclick="exportarAuditoriaEngordeExcel_()" title="Descarga en Excel lo que se ve en esta pantalla, con la campaña, el campo y la fecha de corte elegidos">📊 Exportar a Excel</button>
   </div>`;
 
   // ── CÁLCULOS ECONÓMICOS ─────────────────────────────────────────────
@@ -14158,9 +14159,9 @@ function buildEngordeComparacion_(rodeosEngTodos, fm) {
   h += `<div style="font-size:11px;color:var(--muted);margin-top:6px">💡 La suma de "Cesión/compra externa" de todos los corrales debe coincidir con "Stock inicial + Cesiones de Recría" del Dashboard. La "Cesión interna recibida" y la "Cesión enviada" son las dos caras de un mismo traslado entre corrales propios — sus totales deben ser iguales entre sí (se cancelan solas en el Dashboard, por eso ahí no aparecen). Mismo criterio en kilos: "Kg cedidos" de un corral debe ser igual a los "Kg ingresados" que ese mismo traslado le sumó al corral que lo recibió.</div>`;
   h += `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;flex-wrap:wrap;gap:8px">
     <div style="font-size:11px;color:var(--muted)">Los valores en <span style="color:var(--green);font-weight:700">verde</span> indican el mejor resultado del indicador entre corrales. Los valores en <span style="color:var(--red);font-weight:700">rojo</span> son pérdida.</div>
-    <button class="btn btn-secondary btn-sm" onclick="exportarComparacionEngordeExcel_()">📊 Exportar a Excel</button>
   </div>`;
-  return h;
+  // v327 -- "Exportar a Excel" arriba, como en todas las pantallas
+  return `<div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn btn-secondary btn-sm" onclick="exportarComparacionEngordeExcel_()" title="Descarga en Excel lo que se ve en esta pantalla">📊 Exportar a Excel</button></div>` + h;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -18128,8 +18129,9 @@ async function exportarAuditoriaCriaExcel_() {
     // Desde Estado de Vientres manda la campaña elegida ahí.
     const _dashCampPrev = S._dashCampana;
     if (S.page === 'estado_vientres') S._dashCampana = S._evCamp || evCampanaDefault_();
+    const _pagePrev327 = S.page; if (S.page === 'dashboard_costos') S.page = 'dashboard'; // v327
     try { buildDashboard(); } catch (e) { console.warn('auditoría: no se pudo recalcular el Dashboard', e); }
-    finally { S._dashCampana = _dashCampPrev; }
+    finally { S._dashCampana = _dashCampPrev; S.page = _pagePrev327; }
     const AU = S._auditCria, RC = S._resultCria;
     if (!AU || !RC) throw new Error('No se pudo calcular el Dashboard de Cría. Abrilo con la campaña elegida y volvé a exportar.');
     const rodeosCria = AU.rodeosCriaFilt;
@@ -19035,34 +19037,59 @@ function xlEncabezado324_(ST, titulo, info) {
   return filas;
 }
 function xlHojaDesdeHtml324_(XLSX, html, titulo, info) {
+  // v327 -- prolijidad (Crist): todo centrado en alto, anchos de columna según el contenido,
+  // y los textos largos ocupan las columnas vacías de al lado en vez de agrandar la fila.
   const ST = xlEstilos324_();
+  const CEN = st => Object.assign({}, st, { alignment: Object.assign({}, (st && st.alignment) || {}, { vertical: 'center' }) });
+  Object.keys(ST).forEach(k => { ST[k] = CEN(ST[k]); });
   const filas = mbHtmlAFilas322_(html);
   const aoa = xlEncabezado324_(ST, titulo, info);
+  const tipos = aoa.map(() => 'enc');
   let maxCol = 3;
   filas.forEach(f => {
-    if (f.t === 'blank') { if (aoa.length && aoa[aoa.length - 1].length) aoa.push([]); return; }
+    if (f.t === 'blank') { if (aoa.length && aoa[aoa.length - 1].length) { aoa.push([]); tipos.push('blank'); } return; }
     const estilo = ST[f.t] || ST.tr;
     const row = (f.c || []).map((v, i) => {
       if (f.t === 'h' || f.t === 'txt' || f.t === 'th') return { v: String(v), s: estilo };
       const x = (i === 0 && f.t !== 'kv') ? String(v) : mbXlNum322_(v);
-      if (x && typeof x === 'object') return { v: x.n, t: 'n', z: x.f, s: Object.assign({}, estilo, { numFmt: x.f, alignment: { horizontal: 'right', vertical: 'top' } }) };
+      if (x && typeof x === 'object') return { v: x.n, t: 'n', z: x.f, s: Object.assign({}, estilo, { numFmt: x.f, alignment: { horizontal: 'right', vertical: 'center' } }) };
       return { v: String(x), s: (f.t === 'kv' && i === 0) ? ST.kv : estilo };
     });
+    while (row.length > 1 && (row[row.length - 1].v === '' || row[row.length - 1].v == null)) row.pop();
     maxCol = Math.max(maxCol, row.length);
-    aoa.push(row);
+    aoa.push(row); tipos.push(f.t);
+  });
+  const largo = cel => String(cel && cel.v != null ? cel.v : '').length;
+  // anchos según contenido (sin contar títulos y textos de una sola celda)
+  const anchos = Array.from({ length: maxCol }, (_, j) => j === 0 ? 30 : 12);
+  aoa.forEach((r, i) => {
+    if (['enc', 'h', 'txt', 'blank'].includes(tipos[i]) || r.length < 2) return;
+    r.forEach((cel, j) => { const L = largo(cel) + 2; anchos[j] = Math.max(anchos[j], Math.min(j === 0 ? 50 : 32, L)); });
   });
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  const anchos = [48].concat(Array.from({ length: maxCol - 1 }, () => 20));
   ws['!cols'] = anchos.map(w => ({ wch: w }));
-  const anchoTotal = anchos.reduce((a, b) => a + b, 0);
-  ws['!rows'] = aoa.map(r => {
+  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: maxCol - 1 } }];
+  const anchoTotal = anchos.reduce((x, y) => x + y, 0);
+  ws['!rows'] = aoa.map((r, i) => {
     if (!r.length) return {};
-    const unaCelda = r.length === 1;
-    const lineas = Math.max(1, ...r.map((cel, j) => { const v = String(cel && cel.v != null ? cel.v : (cel || '')); return Math.ceil(v.length / ((unaCelda ? anchoTotal : (anchos[j] || 20)) * 1.05)); }));
-    return lineas > 1 ? { hpt: Math.min(409, 15 * lineas + 3) } : {};
+    if (r.length === 1 || tipos[i] === 'h' || tipos[i] === 'txt') {
+      if (maxCol > 1 && i > 0) ws['!merges'].push({ s: { r: i, c: 0 }, e: { r: i, c: maxCol - 1 } });
+      const L = Math.ceil(largo(r[0]) / (anchoTotal * 1.1));
+      return L > 1 ? { hpt: Math.min(409, 15 * L + 4) } : {};
+    }
+    if (tipos[i] === 'enc' && r.length === 2) { ws['!merges'].push({ s: { r: i, c: 1 }, e: { r: i, c: maxCol - 1 } }); return {}; }
+    // la última celda con texto largo se extiende sobre las columnas vacías de la derecha
+    let lineas = 1;
+    r.forEach((cel, j) => {
+      let w = anchos[j] || 12;
+      if (j === r.length - 1 && j < maxCol - 1 && cel && cel.t !== 'n' && largo(cel) > w) {
+        ws['!merges'].push({ s: { r: i, c: j }, e: { r: i, c: maxCol - 1 } });
+        w = anchos.slice(j).reduce((x, y) => x + y, 0);
+      }
+      lineas = Math.max(lineas, Math.ceil(largo(cel) / (w * 1.1)));
+    });
+    return lineas > 1 ? { hpt: Math.min(409, 15 * lineas + 4) } : {};
   });
-  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: maxCol - 1 } }, { s: { r: 1, c: 1 }, e: { r: 1, c: maxCol - 1 } }];
-  aoa.forEach((r, i) => { if (r.length === 1 && r[0] && r[0].s && (r[0].s === ST.h || r[0].s === ST.txt)) ws['!merges'].push({ s: { r: i, c: 0 }, e: { r: i, c: maxCol - 1 } }); });
   return ws;
 }
 // Hoja "Pantalla" para el Excel de cada Dashboard (se agrega primera, antes de las de auditoría)
@@ -20000,6 +20027,9 @@ function xlFormatoMiles326_(wb) {
     (wb.SheetNames || []).forEach(nm => {
       const ws = wb.Sheets[nm]; if (!ws || !ws['!ref']) return;
       const rg = XL.utils.decode_range(ws['!ref']);
+      // v327 -- todo centrado en alto (antes unas celdas arriba y otras abajo en la misma fila)
+      Object.keys(ws).forEach(a => { if (a[0] === '!') return; const cel = ws[a]; if (!cel || typeof cel !== 'object') return;
+        const st = cel.s && typeof cel.s === 'object' ? cel.s : {}; cel.s = Object.assign({}, st, { alignment: Object.assign({}, st.alignment || {}, { vertical: 'center' }) }); });
       for (let c = rg.s.c; c <= rg.e.c; c++) {
         let titulo = '';
         for (let r = rg.s.r; r <= rg.e.r; r++) {
