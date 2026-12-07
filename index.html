@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_334';
+const APP_VERSION = 'index_consolidado_4_6_155_336';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -16303,9 +16303,12 @@ function evTabla333_() {
   (S.cache.ev_coeficientes || []).forEach(r => { const c = String(r.categoria || '').toLowerCase().trim(); if (c && r.coef !== '' && r.coef !== null && !isNaN(Number(r.coef))) t[c] = Number(r.coef); });
   return t;
 }
-function evCoef333_(cat, act) {
+// v335 -- "al pie" = rodeo de terneros de Cría con el rodeo de la madre entre paréntesis,
+// ej. "Terneros (Vacas Rodeo 1)". Los guachos u otros rodeos de terneros llevan su EV.
+function esTerneroAlPie335_(r) { return !!r && normAct_(r.actividad) === 'cria' && /^terner/i.test(String(r.categoria || '').trim()) && /\(.+\)/.test(String(r.nombre || '')); }
+function evCoef333_(cat, act, rodeo) {
   const t = evTabla333_(); const c = String(cat || '').toLowerCase().trim();
-  if (act === 'cria' && /^terner/.test(c)) return t['ternero al pie'];
+  if (rodeo ? esTerneroAlPie335_(rodeo) : (act === 'cria' && /^terner/.test(c))) return t['ternero al pie'];
   return t[c] !== undefined ? t[c] : t['otra categoría'];
 }
 // { ha, cargado, porCampo: {campo_id: ha} }
@@ -16333,9 +16336,9 @@ function cargaMedia333_(rodeos, act, fechaIni, corte) {
     const st = stockPorRodeoACorte_(f);
     rodeos.forEach(r => {
       const c = Math.max(0, st[String(r.rodeo_id)] || 0); if (!c) return;
-      const k = evCoef333_(r.categoria, act);
+      const k = evCoef333_(r.categoria, act, r);
       sc += c; se += c * k;
-      if (!(act === 'cria' && /^terner/i.test(String(r.categoria || '')))) scSin += c;
+      if (!esTerneroAlPie335_(r)) scSin += c;
     });
   });
   const n = fechas.length;
@@ -16389,7 +16392,7 @@ function buildSuperficie333_() {
     <button class="btn btn-secondary" onclick="sup333CopiarAnterior_()">Copiar de la campaña anterior</button></div></div>`;
   const T = evTabla333_();
   h += `<div class="panel"><div class="panel-title">🐄 Coeficientes de Equivalente Vaca (EV)</div>
-    <div style="font-size:12px;color:var(--text3);margin-bottom:10px">Se usan para la carga animal (EV/ha) y en el Excel de stock mensual. Valores de referencia por categoría: cambialos si tu asesor usa otros. El ternero al pie va en 0 porque está incluido en la vaca hasta el destete.</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:10px">Se usan para la carga animal (EV/ha) y en el Excel de stock mensual. Valores de referencia por categoría: cambialos si tu asesor usa otros. El ternero al pie va en 0 porque está incluido en la vaca hasta el destete: son los rodeos de terneros de Cría con el rodeo de la madre entre paréntesis, por ejemplo "Terneros (Vacas Rodeo 1)". Los demás rodeos de terneros (guachos, etc.) usan el EV de ternero o ternera.</div>
     <div class="tw"><table class="dt"><thead><tr><th>Categoría</th><th class="tc">EV</th><th class="tc">Referencia</th></tr></thead><tbody>
     ${EV_DEF333_.map(([c, d]) => `<tr><td style="font-weight:600">${c.charAt(0).toUpperCase() + c.slice(1)}</td><td class="tc"><input type="number" class="ev333-in" data-cat="${c}" value="${T[c]}" min="0" step="0.05" style="width:90px;text-align:right"></td><td class="tc" style="color:var(--text3)">${String(d).replace('.', ',')}</td></tr>`).join('')}
     </tbody></table></div>
@@ -20306,18 +20309,18 @@ function buildInformeDirectorioHtml_(D) {
     var rows = PH.lst.concat([PH.tot]);
     var q = function (v, ha) { return num(ha) > 0 && has(v) ? num(v) / num(ha) : null; };
     var cell = function (v, kind) { if (v === null) return '<td style="color:' + MU + ';">—</td>'; var neg = v < 0 ? ' style="color:' + TC + ';"' : ''; return '<td' + neg + '>' + (kind === 'kg' ? fmt(v) + NB + 'kg' : kind === 'ev' ? fmt(v, 2) : tab(v)) + '</td>'; };
-    var tb = '<table class="t"><tr><th>Actividad</th><th>Hectáreas</th><th>Utilidad / ha</th><th>Productivo / ha</th><th>Tenencia / ha</th><th>Costo directo / ha</th><th>Kg / ha</th><th>EV / ha</th></tr>';
+    var tb = '<table class="t"><tr><th>Actividad</th><th>Hectáreas</th><th>Utilidad / ha</th><th>Productivo / ha</th><th>Tenencia / ha</th><th>Costo directo / ha</th><th>Kg / ha</th><th>Cab / ha</th><th>EV / ha</th></tr>';
     rows.forEach(function (x) {
       var tot = x.k === 'total';
       tb += '<tr' + (tot ? ' class="tot"' : '') + '><td>' + (tot ? 'Total' : '<b>' + esc(x.nom) + '</b>') + '</td><td>' + (num(x.ha) > 0 ? fmt(x.ha) : '—') + '</td>' +
-        cell(q(x.mg, x.ha)).replace('<td', '<td style="font-weight:700;"').replace('style="font-weight:700;" style=', 'style=') + cell(q(num(x.mg) - num(x.tn), x.ha)) + cell(q(x.tn, x.ha)) + cell(q(x.costo, x.ha)) + cell(q(x.kg, x.ha), 'kg') + cell(q(x.ev, x.ha), 'ev') + '</tr>';
+        cell(q(x.mg, x.ha)).replace('<td', '<td style="font-weight:700;"').replace('style="font-weight:700;" style=', 'style=') + cell(q(num(x.mg) - num(x.tn), x.ha)) + cell(q(x.tn, x.ha)) + cell(q(x.costo, x.ha)) + cell(q(x.kg, x.ha), 'kg') + cell(q(x.cab, x.ha), 'ev') + cell(q(x.ev, x.ha), 'ev') + '</tr>';
     });
     tb += '</table>';
     // barras: utilidad por ha
     var cols = { cria: DG2, recria: DG, terminacion: OL, total: TC };
     var list = rows.filter(function (x) { return num(x.ha) > 0; }).map(function (x) { return [x.k === 'total' ? 'Total' : x.nom, num(x.mg) / num(x.ha), cols[x.k] || DG]; });
     var mx = Math.max.apply(null, list.map(function (z) { return Math.abs(z[1]); }).concat([1]));
-    var W = 440, rowh = 62, x0 = 120, b = '';
+    var W = 400, rowh = 62, x0 = 110, b = '';
     list.forEach(function (z, k) {
       var y = k * rowh + 8, w = Math.max(Math.abs(z[1]) / mx * (W - x0 - 110), 2);
       b += t(0, y + 30, esc(z[0]), 14, INK, 'start', z[0] === 'Total' ? 700 : 400);
@@ -20330,8 +20333,8 @@ function buildInformeDirectorioHtml_(D) {
     var hT = function (v) { return USD ? 'U$S' + NB + fmt(v) : '$' + fmt(v / 1e6, 2) + NB + 'M'; };
     var parts = PH.lst.filter(function (x) { return num(x.ha) > 0; }).sort(function (a, b) { return num(b.mg) / num(b.ha) - num(a.mg) / num(a.ha); }).map(function (x) { return x.nom + ' ' + hT(num(x.mg) / num(x.ha)); });
     var title = 'Cada hectárea dejó ' + hT(uHa) + ' de utilidad: ' + parts.join(', ');
-    var nota = '<div class="note" style="margin-top:10px;line-height:1.5;">Hectáreas de cada actividad en cada campo para esta campaña: ' + fmt(T.ha) + ' ha en total. La carga animal (EV/ha) usa la existencia media de la campaña; el ternero al pie va incluido en la vaca. Terminación no muestra kg/ha porque los corrales comen alimento que viene de afuera; su utilidad por hectárea es alta por la misma razón.' + (PH.faltan && PH.faltan.length ? ' Sin hectáreas cargadas: ' + esc(PH.faltan.join(', ')) + '.' : '') + '</div>';
-    var body = '<div class="row"><div class="col" style="width:700px;"><div class="lbl">Resultados por hectárea · ' + (USD ? 'U$S' : 'pesos') + '</div>' + tb + nota + '</div>' +
+    var nota = '<div class="note" style="margin-top:10px;line-height:1.5;">Hectáreas de cada actividad en cada campo para esta campaña: ' + fmt(T.ha) + ' ha en total. La carga animal (cabezas y EV por ha) usa la existencia media de la campaña; en Cría no se cuentan los terneros al pie, que van incluidos en la vaca. Terminación no muestra kg/ha porque los corrales comen alimento que viene de afuera; su utilidad por hectárea es alta por la misma razón.' + (PH.faltan && PH.faltan.length ? ' Sin hectáreas cargadas: ' + esc(PH.faltan.join(', ')) + '.' : '') + '</div>';
+    var body = '<div class="row"><div class="col" style="width:740px;"><div class="lbl">Resultados por hectárea · ' + (USD ? 'U$S' : 'pesos') + '</div>' + tb + nota + '</div>' +
       '<div class="col" style="flex:1;"><div class="lbl">Utilidad por hectárea · ' + chartUnit + '</div>' + ch + '</div></div>';
     addPage('Resultado económico', title, body);
   })();
@@ -28786,5 +28789,4 @@ loginRequired(session => {
 });
 </script>
 </body>
-     
 </html>
