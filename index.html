@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_328';
+const APP_VERSION = 'index_consolidado_4_6_155_330';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -1606,6 +1606,7 @@ const NAV = [
     { k: 'compras_hacienda',     icon: 'ti-shopping-cart',   label: 'Compras de Hacienda' },
     { k: 'ventas',               icon: 'ti-cash',            label: 'Ventas de Hacienda' },
     { k: 'insumos',              icon: 'ti-leaf',            label: 'Insumos y Veterinaria' },
+    { k: 'insumos_precios',      icon: 'ti-calendar-dollar', label: 'Insumos — Precios del mes' },
     { k: 'pesadas',              icon: 'ti-scale',           label: 'Pesadas' },
     { k: 'sueldos',              icon: 'ti-user-dollar',     label: 'Sueldos' },
     { k: 'mortandad',            icon: 'ti-skull',           label: 'Mortandad' },
@@ -1796,6 +1797,10 @@ async function goto(page) {
         }
       }
     } catch (err) { /* silencioso */ }
+  }
+  if (page === 'insumos_precios') { // v330
+    for (const e of ['campanas', 'compras_insumos', 'consumos_insumos']) { if (!S.cache[e]) { try { await loadEntity(e); } catch (err) { /* silencioso */ } } }
+    if (!(S.catalogs && S.catalogs.productos && S.catalogs.productos.length)) { try { await loadCatalogs(); } catch (err) { /* silencioso */ } }
   }
   if (page === 'insumos' && !S.cache.compras_insumos) {
     try { await loadEntity('compras_insumos'); } catch (err) { /* silencioso */ }
@@ -2069,6 +2074,7 @@ function buildPage(page) {
     case 'movimientos': return buildMovimientos();
     case 'ventas':      return buildVentas();
     case 'insumos':     return buildInsumos();
+    case 'insumos_precios': return buildInsumosPrecios330_();
     case 'margenbruto': return buildMargenBruto();
     case 'recria_dashboard':
     case 'recria_dashboard_costos':  return buildRecriaDashboard();
@@ -15126,6 +15132,7 @@ function buildInsumos() {
     <div style="font-size:12px;color:var(--text3);margin-bottom:12px">
       El sistema usa el último precio registrado <strong>antes o en</strong> la fecha de cada consumo.
       Para actualizar el precio a partir de hoy (o de otra fecha), registralo acá.
+      <button class="btn btn-secondary btn-sm" style="margin-left:8px" onclick="goto('insumos_precios')">📅 Cargar y revisar los precios mes por mes</button>
     </div>
     <div class="tw"><table class="dt"><thead><tr>
       <th>Producto</th><th>Categoría</th><th class="tr">Último precio</th><th class="tr">Vigente desde</th>
@@ -16061,6 +16068,179 @@ function attachInsumosEvents() {
       }
     };
   });
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// v330 -- INSUMOS — PRECIOS DEL MES (Crist, 07/12/2026)
+// Se elige el producto y la campaña; se ven los 12 meses con los precios guardados
+// (valorizaciones y compras), el consumo y el costo de cada mes, y se carga o corrige
+// el precio de cada mes en la misma pantalla. Para productos en kg se puede cargar
+// por tonelada: se guarda siempre $/kg. Un precio de valorización por mes (día 1):
+// si se carga otro, reemplaza al anterior. Avisa meses sin precio, dos precios el
+// mismo día y precios que parecen por tonelada (> $10.000/kg).
+// ═══════════════════════════════════════════════════════════════════════
+const IP330_UMBRAL_KG_ = 10000;
+function ip330EsKg_(p) { return /^\s*(kg|kilo)/i.test(String((p && p.unidad) || '')); }
+function ip330EsValuacion_(c) { return !(Number(c.cantidad) > 0); }
+function ip330Meses_(camp) {
+  const out = []; if (!camp || !camp.fecha_inicio) return out;
+  let y = Number(camp.fecha_inicio.slice(0, 4)), m = Number(camp.fecha_inicio.slice(5, 7));
+  const fin = (camp.fecha_fin || '').slice(0, 7);
+  for (let i = 0; i < 24; i++) {
+    const ym = y + '-' + String(m).padStart(2, '0');
+    out.push(ym); if (ym >= fin) break;
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  return out;
+}
+function ip330FinMes_(ym) { const [y, m] = ym.split('-').map(Number); return ym + '-' + String(new Date(y, m, 0).getDate()).padStart(2, '0'); }
+function ip330NombreMes_(ym) { const n = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']; return n[Number(ym.slice(5, 7)) - 1] + ' ' + ym.slice(0, 4); }
+function ip330Factor_() { const p = ip330Producto_(); return (p && ip330EsKg_(p) && (S._ipUnidad || 'tn') === 'tn') ? 1000 : 1; }
+function ip330Producto_() { return ((S.catalogs && S.catalogs.productos) || []).find(p => String(p.producto_id) === String(S._ipProd)); }
+function ip330Datos_() {
+  const p = ip330Producto_(); if (!p) return null;
+  const pid = String(p.producto_id);
+  const camps = (S.cache.campanas || []).slice().sort((a, b) => String(b.fecha_inicio).localeCompare(String(a.fecha_inicio)));
+  const camp = camps.find(c => String(c.campana_id) === String(S._ipCamp)) || camps.find(c => c.activa === true || String(c.activa).toUpperCase() === 'TRUE') || camps[0];
+  const recs = (S.cache.compras_insumos || []).filter(c => String(c.producto_id) === pid && Number(c.precio_unitario) > 0);
+  const cons = (S.cache.consumos_insumos || []).filter(c => String(c.producto_id) === pid);
+  const esKg = ip330EsKg_(p);
+  const filas = ip330Meses_(camp).map(ym => {
+    const enMes = recs.filter(c => String(c.fecha || '').slice(0, 7) === ym).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+    const consMes = cons.filter(c => String(c.fecha || '').slice(0, 7) === ym);
+    let cant = 0, costo = 0;
+    consMes.forEach(c => { const q = Number(c.cantidad) || 0; cant += q; costo += q * egPrecioVigenteProducto_(pid, c.fecha); });
+    const vigIni = egPrecioVigenteProducto_(pid, ym + '-01');
+    const porFecha = {}; enMes.forEach(c => { porFecha[c.fecha] = (porFecha[c.fecha] || 0) + 1; });
+    const dup = Object.values(porFecha).some(n => n > 1);
+    const sosp = esKg && enMes.some(c => Number(c.precio_unitario) > IP330_UMBRAL_KG_);
+    const vigSosp = esKg && !enMes.length && vigIni > IP330_UMBRAL_KG_;
+    const sinPrecio = !enMes.length && !vigIni;
+    return { ym, enMes, cant, costo, vigIni, dup, sosp: sosp || vigSosp, sinPrecio, nCons: consMes.length };
+  });
+  return { p, pid, camp, camps, filas, esKg, recs };
+}
+function buildInsumosPrecios330_() {
+  const prods = ((S.catalogs && S.catalogs.productos) || []).filter(p => p.activo === true || String(p.activo).toUpperCase() === 'TRUE')
+    .slice().sort((a, b) => (String(a.categoria) + a.nombre).localeCompare(String(b.categoria) + b.nombre));
+  if (!S._ipProd && prods.length) { const mz = prods.find(p => /ma[ií]z/i.test(p.nombre)); S._ipProd = (mz || prods[0]).producto_id; }
+  const D = ip330Datos_();
+  let h = `<div class="panel"><div class="panel-title">📅 Insumos — Precios del mes</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:10px">Elegí el producto y la campaña: ves el precio guardado de cada mes, cuánto se consumió y cuánto costó. Cargá o corregí el precio de cada mes acá mismo. El costo de cada consumo usa el último precio cargado <strong>antes o en</strong> su fecha.</div>
+    <div class="fgrid">
+      <div class="fg" style="min-width:240px"><label>Producto</label><select onchange="S._ipProd=this.value;render()">${(() => { let o = '', cat = null; prods.forEach(p => { if (p.categoria !== cat) { if (cat !== null) o += '</optgroup>'; cat = p.categoria; o += `<optgroup label="${cat || 'Sin categoría'}">`; } o += `<option value="${p.producto_id}" ${String(p.producto_id) === String(S._ipProd) ? 'selected' : ''}>${p.nombre} (${p.unidad || 'unidad'})</option>`; }); return o + (cat !== null ? '</optgroup>' : ''); })()}</select></div>
+      <div class="fg"><label>Campaña</label><select onchange="S._ipCamp=this.value;render()">${D ? D.camps.map(c => `<option value="${c.campana_id}" ${String(c.campana_id) === String(D.camp && D.camp.campana_id) ? 'selected' : ''}>${c.nombre}</option>`).join('') : ''}</select></div>
+      ${D && D.esKg ? `<div class="fg"><label>Cargar el precio</label><div class="radio-group"><div class="radio-pill ${(S._ipUnidad || 'tn') === 'tn' ? 'selected' : ''}" onclick="S._ipUnidad='tn';render()">por tonelada</div><div class="radio-pill ${S._ipUnidad === 'kg' ? 'selected' : ''}" onclick="S._ipUnidad='kg';render()">por kg</div></div></div>` : ''}
+    </div>`;
+  if (!D) return h + '<div class="empty-state"><div class="msg">No hay productos cargados.</div></div></div>';
+  const u = D.p.unidad || 'unidad', F = ip330Factor_();
+  const uIn = F === 1000 ? 'tonelada' : u;
+  const fP = v => '$ ' + fn(v, v < 100 && v % 1 ? 2 : (v % 1 ? 2 : 0));
+  const nSosp = D.filas.filter(f => f.sosp).length, nDup = D.filas.filter(f => f.dup).length;
+  const nSin = D.filas.filter(f => f.sinPrecio && f.ym <= today().slice(0, 7)).length;
+  if (nSosp || nDup || nSin) {
+    h += `<div style="background:var(--red-bg,#fdecea);border:1px solid var(--red);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:13px">
+      ${nSosp ? `<div>⚠ <strong>${nSosp} ${nSosp === 1 ? 'mes tiene' : 'meses tienen'} un precio de más de $ ${fn(IP330_UMBRAL_KG_)} por kg</strong>: parece cargado por tonelada. <button class="btn btn-primary btn-sm" onclick="ip330DividirSospechosos_()">Corregir: dividir por 1.000</button></div>` : ''}
+      ${nDup ? `<div style="margin-top:4px">⚠ <strong>${nDup} ${nDup === 1 ? 'mes tiene' : 'meses tienen'} dos precios el mismo día</strong>: el sistema puede tomar cualquiera de los dos. Borrá el que sobra (🗑) o cargá el precio del mes, que reemplaza a las valorizaciones.</div>` : ''}
+      ${nSin ? `<div style="margin-top:4px">⚠ <strong>${nSin} ${nSin === 1 ? 'mes' : 'meses'} sin ningún precio</strong> hasta hoy.</div>` : ''}
+    </div>`;
+  }
+  h += `<div class="tw"><table class="dt"><thead><tr>
+    <th>Mes</th><th>Precios guardados en el mes ($/${u})</th><th class="tr">Vigente el día 1</th>${F === 1000 ? '<th class="tr">Equivale ($/tn)</th>' : ''}
+    <th>Nuevo precio del mes ($/${uIn})</th><th class="tr">Consumo del mes</th><th class="tr">Costo del mes</th><th>Estado</th></tr></thead><tbody>`;
+  D.filas.forEach(f => {
+    const regs = f.enMes.map(c => {
+      const val = ip330EsValuacion_(c), mal = D.esKg && Number(c.precio_unitario) > IP330_UMBRAL_KG_;
+      return `<div style="white-space:nowrap;${mal ? 'color:var(--red);font-weight:700' : ''}">${fd(c.fecha).slice(0, 5)} · ${fP(Number(c.precio_unitario))} <span style="font-size:11px;color:var(--text3);font-weight:400">${val ? 'valorización' : 'compra ' + fn(Number(c.cantidad)) + ' ' + u}</span>
+        <a href="javascript:void(0)" title="Editar precio" onclick="ip330Editar_('${c.compra_id}')">✎</a>${val ? ` <a href="javascript:void(0)" title="Borrar" onclick="ip330Borrar_('${c.compra_id}')">🗑</a>` : ''}</div>`;
+    }).join('') || '<span style="color:var(--text3)">—</span>';
+    const est = f.sosp ? '<span style="color:var(--red);font-weight:700">⚠ parece por tonelada</span>'
+      : f.dup ? '<span style="color:var(--red);font-weight:700">⚠ 2 precios el mismo día</span>'
+      : f.sinPrecio ? (f.ym <= today().slice(0, 7) ? '<span style="color:var(--gold-text,#a67c00);font-weight:700">falta cargar</span>' : '<span style="color:var(--text3)">—</span>')
+      : f.enMes.length ? '<span style="color:var(--green-text)">✓</span>' : '<span style="color:var(--text3)">sigue el anterior</span>';
+    h += `<tr${f.sosp || f.dup ? ' style="background:var(--red-bg,#fdecea)"' : ''}>
+      <td style="font-weight:600;white-space:nowrap">${ip330NombreMes_(f.ym)}</td>
+      <td>${regs}</td>
+      <td class="tr">${f.vigIni ? fP(f.vigIni) : '—'}</td>${F === 1000 ? `<td class="tr">${f.vigIni ? '$ ' + fn(f.vigIni * 1000) : '—'}</td>` : ''}
+      <td><input type="number" class="ip330-in" data-ym="${f.ym}" step="0.01" min="0" style="width:130px;text-align:right" placeholder="${f.vigIni ? fn(f.vigIni * F, F === 1 ? 2 : 0) : ''}" oninput="ip330Prev_(this)"><div class="ip330-prev" style="font-size:11px;color:var(--green-text)"></div></td>
+      <td class="tr">${f.cant ? fn(f.cant) + ' ' + u : '—'}</td>
+      <td class="tr" ${D.esKg && f.cant && f.costo / f.cant > IP330_UMBRAL_KG_ ? 'style="color:var(--red);font-weight:700"' : ''}>${f.cant ? '$ ' + fn(f.costo) : '—'}</td>
+      <td>${est}</td></tr>`;
+  });
+  const tC = D.filas.reduce((a, f) => a + f.cant, 0), tK = D.filas.reduce((a, f) => a + f.costo, 0);
+  h += `<tr style="background:var(--bg2);font-weight:800"><td>Total campaña</td><td></td><td></td>${F === 1000 ? '<td></td>' : ''}<td></td><td class="tr">${fn(tC)} ${u}</td><td class="tr">$ ${fn(tK)}</td><td>${tC ? '$ ' + fn(tK / tC, 2) + '/' + u + ' prom.' : ''}</td></tr>`;
+  h += `</tbody></table></div>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap">
+      <button class="btn btn-primary" id="ip330-guardar" onclick="ip330Guardar_()">💾 Guardar los precios cargados</button>
+      <span style="font-size:12px;color:var(--text3)">Se guarda el precio con fecha día 1 del mes${F === 1000 ? ', convertido a $/kg (÷ 1.000)' : ''}. Si el mes ya tiene una valorización, se reemplaza; las compras del mes no se tocan (sus precios se corrigen con ✎).</span>
+    </div></div>`;
+  return h;
+}
+function ip330Prev_(inp) {
+  const d = inp.parentElement.querySelector('.ip330-prev'); if (!d) return;
+  const v = Number(inp.value), F = ip330Factor_(), p = ip330Producto_();
+  if (!(v > 0)) { d.textContent = ''; return; }
+  const g = v / F;
+  d.style.color = p && ip330EsKg_(p) && g > IP330_UMBRAL_KG_ ? 'var(--red)' : 'var(--green-text)';
+  d.textContent = F === 1000 ? 'se guarda $ ' + fn(g, 2) + '/kg' : (p && ip330EsKg_(p) && g > IP330_UMBRAL_KG_ ? '⚠ ¿es por tonelada? $ ' + fn(g / 1000, 2) + '/kg' : '');
+}
+async function ip330Refrescar_() {
+  invalidateCache('compras_insumos'); await loadEntity('compras_insumos', true);
+  S.stockProductos = null; S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null;
+  render();
+}
+async function ip330Guardar_() {
+  const D = ip330Datos_(); if (!D) return;
+  const F = ip330Factor_();
+  const items = [...document.querySelectorAll('.ip330-in')].map(i => ({ ym: i.dataset.ym, v: Number(i.value) })).filter(x => x.v > 0);
+  if (!items.length) { toast('No cargaste ningún precio.', 'err'); return; }
+  const raros = items.filter(x => D.esKg && x.v / F > IP330_UMBRAL_KG_);
+  if (raros.length && !confirm(`${raros.length} precio(s) quedarían en más de $ ${fn(IP330_UMBRAL_KG_)} por kg (por ejemplo ${ip330NombreMes_(raros[0].ym)}: $ ${fn(raros[0].v / F)}/kg).\n\n¿Seguro que no están cargados por tonelada? Si son por tonelada, cancelá y elegí "por tonelada".`)) return;
+  const btn = document.getElementById('ip330-guardar'); if (btn) { btn.disabled = true; btn.textContent = '⏳ Guardando…'; }
+  try {
+    for (const x of items) {
+      const precio = Math.round(x.v / F * 10000) / 10000;
+      const vals = D.recs.filter(c => String(c.fecha || '').slice(0, 7) === x.ym && ip330EsValuacion_(c)).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+      if (vals.length) {
+        await apiCall('update', { body: { entity: 'compras_insumos', id: vals[0].compra_id, data: { ...vals[0], fecha: x.ym + '-01', precio_unitario: precio, cantidad: 0, observaciones: 'Actualización de precio vigente (Precios del mes)' } } });
+        for (const c of vals.slice(1)) await apiCall('delete', { body: { entity: 'compras_insumos', id: c.compra_id } });
+      } else {
+        await apiCall('create', { body: { entity: 'compras_insumos', data: { fecha: x.ym + '-01', producto_id: D.pid, cantidad: 0, precio_unitario: precio, proveedor: '', observaciones: 'Actualización de precio vigente (Precios del mes)', campo_id: '' } } });
+      }
+    }
+    toast('✓ ' + items.length + ' precio(s) guardado(s)', 'ok');
+    await ip330Refrescar_();
+  } catch (err) { toast(err.message, 'err'); if (btn) { btn.disabled = false; btn.textContent = '💾 Guardar los precios cargados'; } }
+}
+async function ip330Editar_(id) {
+  const c = (S.cache.compras_insumos || []).find(x => String(x.compra_id) === String(id)); if (!c) return;
+  const p = ip330Producto_(), F = ip330Factor_();
+  const uIn = F === 1000 ? 'tonelada' : ((p && p.unidad) || 'unidad');
+  const r = prompt(`Precio del ${fd(c.fecha)} (${ip330EsValuacion_(c) ? 'valorización' : 'compra de ' + fn(Number(c.cantidad)) + ' ' + ((p && p.unidad) || '')}).\n\nNuevo precio por ${uIn}:`, String(Math.round(Number(c.precio_unitario) * F * 100) / 100));
+  if (r === null) return;
+  const v = Number(String(r).replace(/\./g, '').replace(',', '.'));
+  if (!(v > 0)) { toast('Precio inválido.', 'err'); return; }
+  const precio = Math.round(v / F * 10000) / 10000;
+  if (p && ip330EsKg_(p) && precio > IP330_UMBRAL_KG_ && !confirm(`Quedaría en $ ${fn(precio)} por kg. ¿Seguro?`)) return;
+  try { await apiCall('update', { body: { entity: 'compras_insumos', id: c.compra_id, data: { ...c, precio_unitario: precio } } }); toast('✓ Precio corregido', 'ok'); await ip330Refrescar_(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function ip330Borrar_(id) {
+  const c = (S.cache.compras_insumos || []).find(x => String(x.compra_id) === String(id)); if (!c) return;
+  if (!ip330EsValuacion_(c)) { toast('Las compras no se borran desde acá (solo se corrige su precio).', 'err'); return; }
+  if (!confirm(`¿Borrar la valorización del ${fd(c.fecha)} de $ ${fn(Number(c.precio_unitario), 2)}?`)) return;
+  try { await apiCall('delete', { body: { entity: 'compras_insumos', id: c.compra_id } }); toast('✓ Borrada', 'ok'); await ip330Refrescar_(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function ip330DividirSospechosos_() {
+  const p = ip330Producto_(); if (!p || !ip330EsKg_(p)) return;
+  const lst = (S.cache.compras_insumos || []).filter(c => String(c.producto_id) === String(p.producto_id) && Number(c.precio_unitario) > IP330_UMBRAL_KG_);
+  if (!lst.length) return;
+  if (!confirm(`Se van a dividir por 1.000 ${lst.length} precio(s) de "${p.nombre}" (de todas las fechas), por ejemplo ${fd(lst[0].fecha)}: $ ${fn(Number(lst[0].precio_unitario))} → $ ${fn(Number(lst[0].precio_unitario) / 1000, 2)}/kg.\n\n¿Continuar?`)) return;
+  try {
+    for (const c of lst) await apiCall('update', { body: { entity: 'compras_insumos', id: c.compra_id, data: { ...c, precio_unitario: Math.round(Number(c.precio_unitario) / 1000 * 10000) / 10000 } } });
+    toast('✓ ' + lst.length + ' precio(s) corregido(s)', 'ok'); await ip330Refrescar_();
+  } catch (err) { toast(err.message, 'err'); }
 }
 
 // ── MARGEN BRUTO ──────────────────────────────────────────────────────────
@@ -17892,7 +18072,16 @@ function buildMargenBruto() {
           sumaIng: U ? ingTotalUSD : ingTotal, sumaEg: U ? egTotalUSD : egTotal, internas: U ? internasUSD : internasARS,
           internasDet: { criaRec: val(rCria.detalle,'ingCesiones'), recTerm: val(rRec.detalle,'ingCesEng'), repos: val(rRec.detalle,'ingReposicionACria') } },
         acts,
-        tenencia: { ten: acts.cria.ten + acts.recria.ten + acts.term.ten, prod: utC - (acts.cria.ten + acts.recria.ten + acts.term.ten), fechaEI: (campanaAnteriorA_(campSelecMB) || {}).fecha_fin || (campSelecObjMB && campSelecObjMB.fecha_inicio), fechaCorte: fechaStockGlobal_ }, // v328
+        tenencia: (function () { // v328
+          const fEI = (campanaAnteriorA_(campSelecMB) || {}).fecha_fin || (campSelecObjMB && campSelecObjMB.fecha_inicio);
+          const dA = [rCria, rRec, rEng].map(r => (r.detalle.tenDet || {}).ARS || { ini: 0, cor: 0, filas: [] });
+          const vacaF = (dA[0].filas || []).find(f => f.cat === 'Vaca');
+          const tcEI = tipoCambioVigente_(fEI), tcC = tipoCambioVigente_(fechaStockGlobal_);
+          return { ten: acts.cria.ten + acts.recria.ten + acts.term.ten, prod: utC - (acts.cria.ten + acts.recria.ten + acts.term.ten), fechaEI: fEI, fechaCorte: fechaStockGlobal_,
+            eiARS: dA.reduce((a, x) => a + (x.ini || 0), 0), corARS: dA.reduce((a, x) => a + (x.cor || 0), 0),
+            dolarEI: tcEI ? Number(tcEI.valor || tcEI) : null, dolarCorte: tcC ? Number(tcC.valor || tcC) : null,
+            vaca: vacaF && vacaF.cab ? { cab: vacaF.cab, ini: vacaF.ini / vacaF.cab, cor: vacaF.cor / vacaF.cab } : null };
+        })(),
         hacienda: { eiCab: eiCabTotal, efCab: efCabTotal, eiVal: acts.cria.eiVal + acts.recria.eiVal + acts.term.eiVal, efVal: acts.cria.efVal + acts.recria.efVal + acts.term.efVal,
           nac: (rCria.detalle.nacCab || 0), ventasCab: vts.reduce((a, v) => a + (Number(v.cant_animales) || 0), 0), mortCab: mortTot, cesiones: (rCria.detalle.cesRecCab || 0) + (rRec.detalle.cesRecCab || 0) + (rEng.detalle.cesRecCab || 0),
           stockCat: (stockCatRows || []).map(r => [r.categoria, r.sf]), ventasCat: (ventasCatRows || []).map(r => [r.categoria, r.ventas]),
@@ -19838,8 +20027,21 @@ function buildInformeDirectorioHtml_(D) {
     var wf = waterfall(steps, 470, 380, 40, 315, 52, 6);
     var share = num(cons.util) ? prod / Math.abs(num(cons.util)) * 100 : null;
     var expl = '<div class="callout" style="margin-top:14px;"><b>Cómo se lee.</b> El <b>resultado por tenencia</b> es lo que se ganó o perdió solo por tener la hacienda mientras cambiaba su precio: la existencia inicial (las mismas cabezas y kilos) valorizada al precio del corte' + (TN.fechaCorte ? ' (' + dmy(TN.fechaCorte) + ')' : '') + ' menos su valor al precio de inicio' + (TN.fechaEI ? ' (' + dmy(TN.fechaEI) + ')' : '') + '. El <b>resultado productivo</b> es la utilidad menos la tenencia: lo que generó el trabajo en kilos, terneros y cabezas. Es lo mismo que valorizar la existencia inicial y la final al mismo precio, el del corte.' +
-      (USD ? ' En dólares la existencia inicial a precio del corte se pasa al dólar del corte: si la hacienda subió menos que el dólar, la tenencia da negativa.' : '') + '</div>';
+      '</div>';
     var ej = '<div class="note" style="margin-top:10px;">Ejemplo: 100 vacas a $1.000.000 al inicio; al corte hay 110 y valen $1.300.000. Utilidad $43 M = tenencia $30 M (las 100 vacas que ya estaban valen más) + productivo $13 M (las 10 vacas nuevas al precio del corte).</div>';
+    if (USD && has(TN.eiARS) && num(TN.eiARS) > 0 && has(TN.dolarEI) && has(TN.dolarCorte)) {
+      // En dólares: la tenencia compara la suba del precio de la hacienda (en pesos) con la suba del dólar
+      var pH = (num(TN.corARS) / num(TN.eiARS) - 1) * 100, pDol = (num(TN.dolarCorte) / num(TN.dolarEI) - 1) * 100;
+      var arsM = function (x) { return '$' + fmt(num(x) / 1e6, 1) + NB + 'M'; };
+      var pq = ten < 0 ? '<b>Por qué la tenencia da negativa en dólares.</b> La hacienda que teníamos al inicio subió <b>' + pct(pH) + '</b> en pesos (de ' + arsM(TN.eiARS) + ' a ' + arsM(TN.corARS) + '), pero el dólar subió <b>' + pct(pDol) + '</b> (de $' + fmt(TN.dolarEI) + ' a $' + fmt(TN.dolarCorte) + '). Como el precio subió menos que el dólar, medida en dólares la misma hacienda vale menos. No perdimos cabezas ni kilos: es una pérdida de valor en dólares, no de producción.'
+        : '<b>La tenencia da positiva en dólares</b> porque la hacienda que teníamos al inicio subió <b>' + pct(pH) + '</b> en pesos, más que el dólar (<b>' + pct(pDol) + '</b>, de $' + fmt(TN.dolarEI) + ' a $' + fmt(TN.dolarCorte) + ').';
+      expl = '<div class="callout" style="margin-top:14px;">' + pq + '</div>';
+      var V = TN.vaca;
+      if (V && num(V.ini) > 0) {
+        var uI = num(V.ini) / num(TN.dolarEI), uC = num(V.cor) / num(TN.dolarCorte);
+        ej = '<div class="note" style="margin-top:10px;line-height:1.5;"><b>Ejemplo con nuestras vacas:</b> el ' + dmy(TN.fechaEI) + ' una vaca valía $' + fmt(V.ini) + ' con el dólar a $' + fmt(TN.dolarEI) + ': U$S' + NB + fmt(uI) + '. El ' + dmy(TN.fechaCorte) + ' vale $' + fmt(V.cor) + ' (' + sgn(num(V.cor) - num(V.ini), pct((num(V.cor) / num(V.ini) - 1) * 100)) + ' en pesos), pero con el dólar a $' + fmt(TN.dolarCorte) + ' son U$S' + NB + fmt(uC) + ': U$S' + NB + fmt(Math.abs(uC - uI)) + (uC < uI ? ' menos' : ' más') + ' por vaca. Por las ' + fmt(V.cab) + ' vacas que ya teníamos, ' + tab(num(V.cab) * (uC - uI)) + ' de tenencia. <b>Tenencia</b> = lo que se ganó o perdió por la variación del precio de la hacienda que ya estaba; <b>resultado productivo</b> = utilidad − tenencia.</div>';
+      }
+    }
     var body = '<div class="row"><div class="col" style="width:640px;"><div class="lbl">Utilidad por actividad, separada en productivo y tenencia · ' + (USD ? 'U$S' : 'pesos') + '</div>' + tb + expl + ej + '</div>' +
       '<div class="col" style="flex:1;"><div class="lbl">De la producción a la utilidad · ' + chartUnit + '</div>' + wf + '</div></div>';
     var title;
