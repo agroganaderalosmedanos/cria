@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_331';
+const APP_VERSION = 'index_consolidado_4_6_155_333';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -1607,6 +1607,7 @@ const NAV = [
     { k: 'ventas',               icon: 'ti-cash',            label: 'Ventas de Hacienda' },
     { k: 'insumos',              icon: 'ti-leaf',            label: 'Insumos y Veterinaria' },
     { k: 'insumos_precios',      icon: 'ti-calendar-dollar', label: 'Insumos — Precios del mes' },
+    { k: 'superficie_actividad', icon: 'ti-map-2',           label: 'Hectáreas por actividad y EV' },
     { k: 'pesadas',              icon: 'ti-scale',           label: 'Pesadas' },
     { k: 'sueldos',              icon: 'ti-user-dollar',     label: 'Sueldos' },
     { k: 'mortandad',            icon: 'ti-skull',           label: 'Mortandad' },
@@ -1797,6 +1798,9 @@ async function goto(page) {
         }
       }
     } catch (err) { /* silencioso */ }
+  }
+  if (['superficie_actividad', 'dashboard', 'dashboard_costos', 'recria_dashboard', 'recria_dashboard_costos', 'margenbruto'].includes(page) || page.startsWith('engorde')) { // v333
+    for (const e of ['superficie_actividad', 'ev_coeficientes', 'campanas']) { if (!S.cache[e]) { try { await loadEntity(e); } catch (err) { S.cache[e] = S.cache[e] || []; } } }
   }
   if (page === 'insumos_precios') { // v330
     for (const e of ['campanas', 'compras_insumos', 'consumos_insumos']) { if (!S.cache[e]) { try { await loadEntity(e); } catch (err) { /* silencioso */ } } }
@@ -2075,6 +2079,7 @@ function buildPage(page) {
     case 'ventas':      return buildVentas();
     case 'insumos':     return buildInsumos();
     case 'insumos_precios': return buildInsumosPrecios330_();
+    case 'superficie_actividad': return buildSuperficie333_();
     case 'margenbruto': return buildMargenBruto();
     case 'recria_dashboard':
     case 'recria_dashboard_costos':  return buildRecriaDashboard();
@@ -4241,6 +4246,7 @@ function buildDashboard() {
       if (ha > 0) haCria += ha; else camposCriaSinHa = true;
     });
   }
+  { const h333 = haActividad333_(campSelec, 'cria', campSelecField); if (h333.cargado) { haCria = h333.ha; camposCriaSinHa = false; } else if ((S.cache.superficie_actividad || []).length) { haCria = 0; camposCriaSinHa = true; } } // v333 -- hectáreas de Cría por campaña
   const margenPorHa = haCria > 0 ? margen / haCria : null;
 
   // Cabezas de EI (saldos iniciales) y EF (stock final) — para el Reporte Directorio,
@@ -4609,6 +4615,7 @@ function buildDashboard() {
   try {
     const ten328 = tenencia328_(eiHeredadoStockPorRodeo, rodeosCriaFilt, campAnteriorObj ? campAnteriorObj.fecha_fin : null, saldosIniciales, fechaValoracionCampSelec, _criaMoneda);
     h += htmlTenencia328_(margen, ten328, _criaMoneda, 'Cría');
+    S._ten333C = ten328.ten;
     S._tenCria328 = { margen, ten: ten328.ten, moneda: _criaMoneda };
   } catch (e) { console.warn('tenencia Cría', e); }
 
@@ -4626,6 +4633,7 @@ function buildDashboard() {
   try {
     const k328 = kgCria328_(campSelec, corteCria, campSelecField);
     h += htmlKgCria328_(k328, totalAlim + totalVeter + totalSueldosCria + totalSueldosCria_hv, margen, _criaMoneda, haCria);
+    try { h += htmlPorHa333_({ act: 'cria', campanaId: campSelec, campoId: campSelecField, corte: corteCria, margen, ten: S._ten333C, costo: totalAlim + totalVeter + totalSueldosCria + totalSueldosCria_hv, kg: k328 ? k328.kg : null, moneda: _criaMoneda, rodeos: rodeosCriaFilt }); } catch (e) { console.warn('por ha Cría', e); } // v333
   } catch (e) { console.warn('kg Cría', e); }
 
   // ── Detalle stock valorizado (EF) ─────────────────────────────────────────
@@ -10133,6 +10141,7 @@ function buildRecriaDashboard() {
       if (ha > 0) haRecria += ha; else camposRecriaSinHa = true;
     });
   }
+  { const h333 = haActividad333_(campSelecCampanaRec, 'recria', campSelec); if (h333.cargado) { haRecria = h333.ha; camposRecriaSinHa = false; } else if ((S.cache.superficie_actividad || []).length) { haRecria = 0; camposRecriaSinHa = true; } } // v333
   const margenPorHaRecria = haRecria > 0 ? margen / haRecria : null;
 
   // Cabezas de EI (saldos iniciales) y EF (stock final) — para el Reporte Directorio.
@@ -10505,7 +10514,9 @@ function buildRecriaDashboard() {
   </div>`;
   // v328 -- productivo + tenencia (Crist, 07/12/2026)
   try {
-    h += htmlTenencia328_(margenCampanaRec, tenencia328_(heredadoStockPorRodeoRec, rodeosRecCampanaArr, campAnteriorObjRec ? campAnteriorObjRec.fecha_fin : null, propiosEIRec, fechaValorEFRec, moneda), moneda, 'Recría');
+    const t333 = tenencia328_(heredadoStockPorRodeoRec, rodeosRecCampanaArr, campAnteriorObjRec ? campAnteriorObjRec.fecha_fin : null, propiosEIRec, fechaValorEFRec, moneda);
+    h += htmlTenencia328_(margenCampanaRec, t333, moneda, 'Recría');
+    S._ten333R = t333.ten;
   } catch (e) { console.warn('tenencia Recría', e); }
 
   // v311 -- KILOS PRODUCIDOS EN LA CAMPAÑA (Crist, 05/12/2026: "hacelo por campaña").
@@ -10532,6 +10543,7 @@ function buildRecriaDashboard() {
   const cabPromRc311 = (efCab310 + eiCab310) / 2;
   try { S._kgProd320 = S._kgProd320 || {}; S._kgProd320['recria|' + (campSelecCampanaObjRec ? campSelecCampanaObjRec.nombre : '') + '|' + corteRecria] = kgProdRc311; } catch (e) {} // v320 -- para Costos del Margen Bruto
   const kgHaRc311 = haRecria > 0 ? kgProdRc311 / haRecria : null;
+  let porHa333R = ''; try { porHa333R = htmlPorHa333_({ act: 'recria', campanaId: campSelecCampanaRec, campoId: campSelec, corte: corteRecria, margen: margenCampanaRec, ten: S._ten333R, costo: costoProdRc311, kg: kgProdRc311, moneda, rodeos: rodeosRecCampanaArr }); } catch (e) { console.warn('por ha Recría', e); } // v333
   // v310 -- margen por ha de la CAMPAÑA elegida y en la moneda elegida (antes usaba el margen histórico en $)
   const margenPorHaRc310 = haRecria > 0 ? margenCampanaRec / haRecria : null;
   const mcRc310 = margenCampanaRec >= 0 ? 'var(--green)' : 'var(--red)';
@@ -10568,6 +10580,7 @@ function buildRecriaDashboard() {
       ${kgRc311.faltan.length?`<div style="font-size:12px;color:var(--red);margin-top:6px">Sin peso: ${kgRc311.faltan.join(' · ')}</div>`:''}
     </details>
   </div>`;
+  h += porHa333R; // v333
 
   // ── Detalle EF (Existencia Final valorizada) — por campaña ──────────────
   if (efDetalleCampanaRec.length) {
@@ -13788,7 +13801,9 @@ function buildEngordeDashboard_(rodeosEng, fm) {
   </div>`;
   // v328 -- productivo + tenencia (Crist, 07/12/2026)
   try {
-    h += htmlTenencia328_(margen, tenencia328_(heredadoStockTerm_, rodeosEngFilt, campAnteriorTerm_ ? campAnteriorTerm_.fecha_fin : null, propiosEITerm_, fechaValorEFTerm_, moneda), moneda, 'Terminación');
+    const t333 = tenencia328_(heredadoStockTerm_, rodeosEngFilt, campAnteriorTerm_ ? campAnteriorTerm_.fecha_fin : null, propiosEITerm_, fechaValorEFTerm_, moneda);
+    h += htmlTenencia328_(margen, t333, moneda, 'Terminación');
+    S._ten333T = t333.ten;
   } catch (e) { console.warn('tenencia Terminación', e); }
 
   // ── RESUMEN DE ALIMENTOS CONSUMIDOS EN EL PERÍODO ────────────────────
@@ -13832,6 +13847,7 @@ function buildEngordeDashboard_(rodeosEng, fm) {
       ${kgTm.faltan.length ? `<div style="font-size:12px;color:var(--red);margin-top:6px">Sin peso: ${kgTm.faltan.join(' · ')}</div>` : ''}
     </details>
   </div>`;
+  try { h += htmlPorHa333_({ act: 'terminacion', campanaId: campanaIdEngActual_, campoId: campSelecField, corte: corteEng, margen, ten: S._ten333T, costo: costoProdTm, kg: null, moneda, rodeos: rodeosEngFilt }); } catch (e) { console.warn('por ha Terminación', e); } // v333
 
   // v314 -- "Alimentos consumidos" se sacó: está en 💲 Costos (ver por Producto)
 
@@ -16087,6 +16103,7 @@ function attachInsumosEvents() {
 // mismo día y precios que parecen por tonelada (> $10.000/kg).
 // ═══════════════════════════════════════════════════════════════════════
 const IP330_UMBRAL_KG_ = 10000;
+const IP332_MIN_KG_ = 5; // v332 -- menos de $5/kg: seguramente se cargó $/kg con la opción "por tonelada"
 function ip330EsKg_(p) { return /^\s*(kg|kilo)/i.test(String((p && p.unidad) || '')); }
 function ip330EsValuacion_(c) { return !(Number(c.cantidad) > 0); }
 function ip330Meses_(camp) {
@@ -16102,7 +16119,7 @@ function ip330Meses_(camp) {
 }
 function ip330FinMes_(ym) { const [y, m] = ym.split('-').map(Number); return ym + '-' + String(new Date(y, m, 0).getDate()).padStart(2, '0'); }
 function ip330NombreMes_(ym) { const n = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']; return n[Number(ym.slice(5, 7)) - 1] + ' ' + ym.slice(0, 4); }
-function ip330Factor_() { const p = ip330Producto_(); return (p && ip330EsKg_(p) && (S._ipUnidad || 'tn') === 'tn') ? 1000 : 1; }
+function ip330Factor_() { const p = ip330Producto_(); return (p && ip330EsKg_(p) && (S._ipUnidad || 'kg') === 'tn') ? 1000 : 1; }
 function ip330Producto_() { return ((S.catalogs && S.catalogs.productos) || []).find(p => String(p.producto_id) === String(S._ipProd)); }
 function ip330Datos_() {
   const p = ip330Producto_(); if (!p) return null;
@@ -16123,9 +16140,10 @@ function ip330Datos_() {
     const porFecha = {}; enMes.forEach(c => { porFecha[c.fecha] = (porFecha[c.fecha] || 0) + 1; });
     const dup = Object.values(porFecha).some(n => n > 1);
     const sosp = esKg && enMes.some(c => c._ipUsado && Number(c.precio_unitario) > IP330_UMBRAL_KG_);
+    const bajo = esKg && enMes.some(c => c._ipUsado && Number(c.precio_unitario) < IP332_MIN_KG_);
     const vigSosp = esKg && !enMes.length && vigIni > IP330_UMBRAL_KG_;
     const sinPrecio = !enMes.length && !vigIni;
-    return { ym, enMes, cant, costo, vigIni, dup, sosp: sosp || vigSosp, sinPrecio, nCons: consMes.length };
+    return { ym, enMes, cant, costo, vigIni, dup, sosp: sosp || vigSosp, bajo, sinPrecio, nCons: consMes.length };
   });
   return { p, pid, camp, camps, filas, esKg, recs };
 }
@@ -16139,17 +16157,18 @@ function buildInsumosPrecios330_() {
     <div class="fgrid">
       <div class="fg" style="min-width:240px"><label>Producto</label><select onchange="S._ipProd=this.value;render()">${(() => { let o = '', cat = null; prods.forEach(p => { if (p.categoria !== cat) { if (cat !== null) o += '</optgroup>'; cat = p.categoria; o += `<optgroup label="${cat || 'Sin categoría'}">`; } o += `<option value="${p.producto_id}" ${String(p.producto_id) === String(S._ipProd) ? 'selected' : ''}>${p.nombre} (${p.unidad || 'unidad'})</option>`; }); return o + (cat !== null ? '</optgroup>' : ''); })()}</select></div>
       <div class="fg"><label>Campaña</label><select onchange="S._ipCamp=this.value;render()">${D ? D.camps.map(c => `<option value="${c.campana_id}" ${String(c.campana_id) === String(D.camp && D.camp.campana_id) ? 'selected' : ''}>${c.nombre}</option>`).join('') : ''}</select></div>
-      ${D && D.esKg ? `<div class="fg"><label>Cargar el precio</label><div class="radio-group"><div class="radio-pill ${(S._ipUnidad || 'tn') === 'tn' ? 'selected' : ''}" onclick="S._ipUnidad='tn';render()">por tonelada</div><div class="radio-pill ${S._ipUnidad === 'kg' ? 'selected' : ''}" onclick="S._ipUnidad='kg';render()">por kg</div></div></div>` : ''}
+      ${D && D.esKg ? `<div class="fg"><label>Cargar el precio</label><div class="radio-group"><div class="radio-pill ${(S._ipUnidad || 'kg') === 'kg' ? 'selected' : ''}" onclick="S._ipUnidad='kg';render()">por kg</div><div class="radio-pill ${(S._ipUnidad || 'kg') === 'tn' ? 'selected' : ''}" onclick="S._ipUnidad='tn';render()">por tonelada</div></div></div>` : ''}
     </div>`;
   if (!D) return h + '<div class="empty-state"><div class="msg">No hay productos cargados.</div></div></div>';
   const u = D.p.unidad || 'unidad', F = ip330Factor_();
   const uIn = F === 1000 ? 'tonelada' : u;
   const fP = v => '$ ' + fn(v, v < 100 && v % 1 ? 2 : (v % 1 ? 2 : 0));
-  const nSosp = D.filas.filter(f => f.sosp).length, nDup = D.filas.filter(f => f.dup).length;
+  const nBajo = D.filas.filter(f => f.bajo).length, nSosp = D.filas.filter(f => f.sosp).length, nDup = D.filas.filter(f => f.dup).length;
   const nSin = D.filas.filter(f => f.sinPrecio && f.ym <= today().slice(0, 7)).length;
-  if (nSosp || nDup || nSin) {
+  if (nSosp || nDup || nSin || nBajo) {
     h += `<div style="background:var(--red-bg,#fdecea);border:1px solid var(--red);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:13px">
       ${nSosp ? `<div>⚠ <strong>${nSosp} ${nSosp === 1 ? 'mes tiene' : 'meses tienen'} un precio de más de $ ${fn(IP330_UMBRAL_KG_)} por kg</strong>: parece cargado por tonelada. <button class="btn btn-primary btn-sm" onclick="ip330DividirSospechosos_()">Corregir: dividir por 1.000</button></div>` : ''}
+      ${nBajo ? `<div style="margin-top:4px">⚠ <strong>${nBajo} ${nBajo === 1 ? 'mes tiene' : 'meses tienen'} un precio de menos de $ ${IP332_MIN_KG_} por kg</strong>: parece que se escribió el precio por kg con la opción "por tonelada" elegida. Volvé a cargarlo eligiendo "por kg" (se reemplaza).</div>` : ''}
       ${nDup ? `<div style="margin-top:4px">⚠ <strong>${nDup} ${nDup === 1 ? 'mes tiene' : 'meses tienen'} dos precios el mismo día</strong>: el sistema puede tomar cualquiera de los dos. Se usa el último cargado (los demás aparecen tachados). <button class="btn btn-secondary btn-sm" onclick="ip330LimpiarRepetidos_()">Borrar las valorizaciones tachadas</button></div>` : ''}
       ${nSin ? `<div style="margin-top:4px">⚠ <strong>${nSin} ${nSin === 1 ? 'mes' : 'meses'} sin ningún precio</strong> hasta hoy.</div>` : ''}
     </div>`;
@@ -16163,11 +16182,11 @@ function buildInsumosPrecios330_() {
       return `<div style="white-space:nowrap;${!c._ipUsado ? 'text-decoration:line-through;color:var(--text3);' : ''}${mal && c._ipUsado ? 'color:var(--red);font-weight:700' : ''}" title="${c._ipUsado ? 'Este es el precio que se usa' : 'No se usa: ese mismo día hay otro cargado después'}">${fd(c.fecha).slice(0, 5)} · ${fP(Number(c.precio_unitario))} <span style="font-size:11px;color:var(--text3);font-weight:400">${val ? 'valorización' : 'compra ' + fn(Number(c.cantidad)) + ' ' + u}</span>
         <a href="javascript:void(0)" title="Editar precio" onclick="ip330Editar_('${c.compra_id}')">✎</a>${val ? ` <a href="javascript:void(0)" title="Borrar" onclick="ip330Borrar_('${c.compra_id}')">🗑</a>` : ''}</div>`;
     }).join('') || '<span style="color:var(--text3)">—</span>';
-    const est = f.sosp ? '<span style="color:var(--red);font-weight:700">⚠ parece por tonelada</span>'
+    const est = f.bajo ? '<span style="color:var(--red);font-weight:700">⚠ precio muy bajo (¿cargaste $/kg con "por tonelada"?)</span>' : f.sosp ? '<span style="color:var(--red);font-weight:700">⚠ parece por tonelada</span>'
       : f.dup ? '<span style="color:var(--red);font-weight:700">⚠ 2 precios el mismo día</span>'
       : f.sinPrecio ? (f.ym <= today().slice(0, 7) ? '<span style="color:var(--gold-text,#a67c00);font-weight:700">falta cargar</span>' : '<span style="color:var(--text3)">—</span>')
       : f.enMes.length ? '<span style="color:var(--green-text)">✓</span>' : '<span style="color:var(--text3)">sigue el anterior</span>';
-    h += `<tr${f.sosp || f.dup ? ' style="background:var(--red-bg,#fdecea)"' : ''}>
+    h += `<tr${f.sosp || f.dup || f.bajo ? ' style="background:var(--red-bg,#fdecea)"' : ''}>
       <td style="font-weight:600;white-space:nowrap">${ip330NombreMes_(f.ym)}</td>
       <td>${regs}</td>
       <td class="tr">${f.vigIni ? fP(f.vigIni) : '—'}</td>${F === 1000 ? `<td class="tr">${f.vigIni ? '$ ' + fn(f.vigIni * 1000) : '—'}</td>` : ''}
@@ -16204,6 +16223,8 @@ async function ip330Guardar_() {
   const items = [...document.querySelectorAll('.ip330-in')].map(i => ({ ym: i.dataset.ym, v: Number(i.value) })).filter(x => x.v > 0);
   if (!items.length) { toast('No cargaste ningún precio.', 'err'); return; }
   const raros = items.filter(x => D.esKg && x.v / F > IP330_UMBRAL_KG_);
+  const bajos = items.filter(x => D.esKg && x.v / F < IP332_MIN_KG_);
+  if (bajos.length && !confirm(`${bajos.length} precio(s) quedarían en menos de $ ${IP332_MIN_KG_} por kg (por ejemplo ${ip330NombreMes_(bajos[0].ym)}: $ ${fn(bajos[0].v / F, 3)}/kg).\n\n¿Los escribiste por kg con la opción "por tonelada" elegida? Si es así, cancelá y elegí "por kg".`)) return;
   if (raros.length && !confirm(`${raros.length} precio(s) quedarían en más de $ ${fn(IP330_UMBRAL_KG_)} por kg (por ejemplo ${ip330NombreMes_(raros[0].ym)}: $ ${fn(raros[0].v / F)}/kg).\n\n¿Seguro que no están cargados por tonelada? Si son por tonelada, cancelá y elegí "por tonelada".`)) return;
   const btn = document.getElementById('ip330-guardar'); if (btn) { btn.disabled = true; btn.textContent = '⏳ Guardando…'; }
   try {
@@ -16260,6 +16281,176 @@ async function ip330DividirSospechosos_() {
   } catch (err) { toast(err.message, 'err'); }
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+// v333 -- HECTÁREAS POR ACTIVIDAD, RESULTADOS POR HECTÁREA Y CARGA ANIMAL
+// (Crist, 07/12/2026). Hectáreas por campaña, campo y actividad (hoja
+// "Superficie Actividad", backend v34). Coeficientes EV editables (hoja
+// "Coeficientes EV"); si no hay nada guardado, valores de referencia.
+// Ternero al pie = 0 EV (va incluido en la vaca hasta el destete).
+// Carga animal = existencia media de la campaña (promedio de la existencia al
+// inicio, al cierre de cada mes y al corte) / hectáreas.
+// ═══════════════════════════════════════════════════════════════════════
+const EV_DEF333_ = [
+  ['vaca', 1.0], ['vaca venta', 1.0], ['toro', 1.3], ['torito', 0.5],
+  ['vaquillona', 0.7], ['vaquillona venta', 0.7], ['vaquillona venta madre', 0.7],
+  ['ternero al pie', 0], ['ternero', 0.4], ['ternera', 0.4],
+  ['novillito', 0.6], ['novillo', 0.9], ['otra categoría', 0.6],
+];
+const ACTS333_ = [['cria', 'Cría'], ['recria', 'Recría'], ['terminacion', 'Terminación']];
+function actNorm333_(a) { const x = normAct_(a); return x === 'engorde' ? 'terminacion' : x; }
+function evTabla333_() {
+  const t = {}; EV_DEF333_.forEach(([c, v]) => { t[c] = v; });
+  (S.cache.ev_coeficientes || []).forEach(r => { const c = String(r.categoria || '').toLowerCase().trim(); if (c && r.coef !== '' && r.coef !== null && !isNaN(Number(r.coef))) t[c] = Number(r.coef); });
+  return t;
+}
+function evCoef333_(cat, act) {
+  const t = evTabla333_(); const c = String(cat || '').toLowerCase().trim();
+  if (act === 'cria' && /^terner/.test(c)) return t['ternero al pie'];
+  return t[c] !== undefined ? t[c] : t['otra categoría'];
+}
+// { ha, cargado, porCampo: {campo_id: ha} }
+function haActividad333_(campanaId, act, campoId) {
+  const rows = (S.cache.superficie_actividad || []).filter(r => String(r.campana_id) === String(campanaId) && actNorm333_(r.actividad) === act && (!campoId || String(r.campo_id) === String(campoId)));
+  const porCampo = {}; let ha = 0;
+  rows.forEach(r => { const v = Number(r.hectareas) || 0; porCampo[String(r.campo_id)] = (porCampo[String(r.campo_id)] || 0) + v; ha += v; });
+  return { ha, cargado: rows.length > 0 && ha > 0, porCampo };
+}
+function haTotal333_(campanaId) { return ACTS333_.reduce((a, [k]) => a + haActividad333_(campanaId, k).ha, 0); }
+// Existencia media (cabezas y EV) de un grupo de rodeos entre el inicio de la campaña y el corte.
+function cargaMedia333_(rodeos, act, fechaIni, corte) {
+  if (!fechaIni || !corte || !(rodeos || []).length) return null;
+  const fechas = [fechaIni];
+  let y = Number(fechaIni.slice(0, 4)), m = Number(fechaIni.slice(5, 7));
+  for (let i = 0; i < 24; i++) {
+    const fin = y + '-' + String(m).padStart(2, '0') + '-' + String(new Date(y, m, 0).getDate()).padStart(2, '0');
+    if (fin >= corte) break;
+    if (fin > fechaIni) fechas.push(fin);
+    m++; if (m > 12) { m = 1; y++; }
+  }
+  if (corte > fechaIni) fechas.push(corte);
+  let sc = 0, se = 0, scSin = 0;
+  fechas.forEach(f => {
+    const st = stockPorRodeoACorte_(f);
+    rodeos.forEach(r => {
+      const c = Math.max(0, st[String(r.rodeo_id)] || 0); if (!c) return;
+      const k = evCoef333_(r.categoria, act);
+      sc += c; se += c * k;
+      if (!(act === 'cria' && /^terner/i.test(String(r.categoria || '')))) scSin += c;
+    });
+  });
+  const n = fechas.length;
+  return { cab: sc / n, ev: se / n, cabSinPie: scSin / n, n, desde: fechaIni, hasta: corte };
+}
+function fechaInicioCampana333_(campanaId) { const c = (S.cache.campanas || []).find(x => String(x.campana_id) === String(campanaId)); return c ? c.fecha_inicio : null; }
+// Panel de cada dashboard
+function htmlPorHa333_(o) {
+  const H = haActividad333_(o.campanaId, o.act, o.campoId);
+  const nomAct = (ACTS333_.find(a => a[0] === o.act) || [0, ''])[1];
+  let h = `<div class="panel"><div class="panel-title">🗺 Resultados por hectárea y carga animal — ${nomAct}</div>`;
+  if (!H.cargado) return h + `<div style="font-size:13px;color:var(--text2)">⚠ No hay hectáreas cargadas de ${nomAct} para esta campaña${o.campoId ? ' en este campo' : ''}. Cargalas en <button class="btn btn-ghost btn-sm" onclick="goto('superficie_actividad')">🗺 Hectáreas por actividad y EV</button>.</div></div>`;
+  const ha = H.ha, mon = o.moneda;
+  const fm = v => (v < 0 ? '-' : '') + fnMoneda_(Math.abs(v), mon);
+  const C = cargaMedia333_(o.rodeos, o.act, fechaInicioCampana333_(o.campanaId), o.corte);
+  const k = (l, v, sub, cls) => `<div class="kpi"><div class="kpi-label">${l}</div><div class="kpi-val ${cls || ''}">${v}</div>${sub ? `<div class="kpi-sub">${sub}</div>` : ''}</div>`;
+  h += `<div class="kpi-grid">
+    ${k('Hectáreas', fn(ha) + ' ha', Object.keys(H.porCampo).length > 1 ? Object.entries(H.porCampo).map(([c, v]) => (((S.catalogs.campos || []).find(x => String(x.campo_id) === c) || {}).nombre || 'campo ' + c) + ' ' + fn(v)).join(' · ') : '')}
+    ${k('Margen bruto / ha', fm(o.margen / ha), '', o.margen >= 0 ? 'kpi-pos' : 'kpi-neg')}
+    ${o.ten !== null && o.ten !== undefined ? k('Productivo / ha', fm((o.margen - o.ten) / ha)) + k('Tenencia / ha', fm(o.ten / ha)) : ''}
+    ${o.costo ? k('Costo directo / ha', fnMoneda_(o.costo / ha, mon), 'alimentación + veterinaria + sueldos + honorarios') : ''}
+    ${o.act !== 'terminacion' && o.kg ? k('Kg producidos / ha', fn(o.kg / ha, 0) + ' kg') : ''}
+    ${C ? k('Carga animal', fn(C.ev / ha, 2) + ' EV/ha', fn((o.act === 'cria' ? C.cabSinPie : C.cab) / ha, 2) + ' cab/ha' + (o.act === 'cria' ? ' (sin terneros al pie)' : '')) : ''}
+  </div>`;
+  if (C) h += `<div style="font-size:11px;color:var(--text3);margin-top:6px">Carga animal con la existencia media de la campaña: promedio de ${C.n} fechas (inicio ${fd(C.desde)}, cierre de cada mes y corte ${fd(C.hasta)}) = ${fn(o.act === 'cria' ? C.cabSinPie : C.cab, 0)} cab. y ${fn(C.ev, 0)} EV.${o.act === 'cria' ? ' Ternero al pie = 0 EV (va incluido en la vaca).' : ''}${o.act === 'terminacion' ? ' En Terminación no se muestran kg/ha: los corrales comen alimento que viene de afuera.' : ''} Hectáreas y coeficientes EV en <a href="javascript:void(0)" onclick="goto('superficie_actividad')">Hectáreas por actividad y EV</a>.</div>`;
+  return h + `</div>`;
+}
+// ── Pantalla de carga: hectáreas por campaña/campo/actividad + coeficientes EV
+const SUP_DEFAULT333_ = { '2026/2027': { 'el cencerro': { cria: 641, terminacion: 23 }, 'el misterio': { cria: 63, recria: 564, terminacion: 37 } } };
+function buildSuperficie333_() {
+  const camps = (S.cache.campanas || []).slice().sort((a, b) => String(b.fecha_inicio).localeCompare(String(a.fecha_inicio)));
+  if (!S._supCamp) { const ac = camps.find(c => c.activa === true || String(c.activa).toUpperCase() === 'TRUE') || camps[0]; S._supCamp = ac ? ac.campana_id : ''; }
+  const camp = camps.find(c => String(c.campana_id) === String(S._supCamp));
+  const campos = (S.catalogs && S.catalogs.campos) || [];
+  const rows = (S.cache.superficie_actividad || []).filter(r => String(r.campana_id) === String(S._supCamp));
+  const hayGuardado = rows.length > 0;
+  const def = camp ? SUP_DEFAULT333_[camp.nombre] : null;
+  const val = (cid, act) => { const r = rows.find(x => String(x.campo_id) === String(cid) && actNorm333_(x.actividad) === act); if (r) return Number(r.hectareas) || ''; if (!hayGuardado && def) { const c = campos.find(x => String(x.campo_id) === String(cid)); const d = c ? def[String(c.nombre).toLowerCase().trim()] : null; return d && d[act] ? d[act] : ''; } return ''; };
+  let h = `<div class="panel"><div class="panel-title">🗺 Hectáreas por actividad</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:10px">Hectáreas que usa cada actividad en cada campo, por campaña (pueden cambiar de un año a otro). Se usan para los resultados por hectárea y la carga animal en los dashboards, el Margen Bruto y el Informe al Directorio.</div>
+    <div class="fgrid"><div class="fg"><label>Campaña</label><select onchange="S._supCamp=this.value;render()">${camps.map(c => `<option value="${c.campana_id}" ${String(c.campana_id) === String(S._supCamp) ? 'selected' : ''}>${c.nombre}</option>`).join('')}</select></div></div>
+    ${!hayGuardado ? `<div style="font-size:12px;color:var(--gold-text,#a67c00);margin-bottom:8px">Esta campaña todavía no tiene hectáreas guardadas${def ? ': te propongo las que me pasaste, revisalas y tocá Guardar' : ''}.</div>` : ''}
+    <div class="tw"><table class="dt"><thead><tr><th>Campo</th>${ACTS333_.map(a => `<th class="tc">${a[1]} (ha)</th>`).join('')}<th class="tc">Total</th></tr></thead><tbody>`;
+  const tot = { cria: 0, recria: 0, terminacion: 0 };
+  campos.forEach(c => {
+    let t = 0;
+    h += `<tr><td style="font-weight:600">${c.nombre}</td>${ACTS333_.map(([k]) => { const v = val(c.campo_id, k); t += Number(v) || 0; tot[k] += Number(v) || 0; return `<td class="tc"><input type="number" class="sup333-in" data-campo="${c.campo_id}" data-act="${k}" value="${v}" min="0" step="0.1" style="width:110px;text-align:right" oninput="sup333Tot_()"></td>`; }).join('')}<td class="tc" style="font-weight:700" data-sup-tot="${c.campo_id}">${fn(t)}</td></tr>`;
+  });
+  h += `<tr style="background:var(--bg2);font-weight:800"><td>Total</td>${ACTS333_.map(([k]) => `<td class="tc" data-sup-act="${k}">${fn(tot[k])}</td>`).join('')}<td class="tc" data-sup-all="1">${fn(tot.cria + tot.recria + tot.terminacion)}</td></tr></tbody></table></div>
+    <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap"><button class="btn btn-primary" id="sup333-guardar" onclick="sup333Guardar_()">💾 Guardar hectáreas de ${camp ? camp.nombre : ''}</button>
+    <button class="btn btn-secondary" onclick="sup333CopiarAnterior_()">Copiar de la campaña anterior</button></div></div>`;
+  const T = evTabla333_();
+  h += `<div class="panel"><div class="panel-title">🐄 Coeficientes de Equivalente Vaca (EV)</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:10px">Se usan para la carga animal (EV/ha) y en el Excel de stock mensual. Valores de referencia por categoría: cambialos si tu asesor usa otros. El ternero al pie va en 0 porque está incluido en la vaca hasta el destete.</div>
+    <div class="tw"><table class="dt"><thead><tr><th>Categoría</th><th class="tc">EV</th><th class="tc">Referencia</th></tr></thead><tbody>
+    ${EV_DEF333_.map(([c, d]) => `<tr><td style="font-weight:600">${c.charAt(0).toUpperCase() + c.slice(1)}</td><td class="tc"><input type="number" class="ev333-in" data-cat="${c}" value="${T[c]}" min="0" step="0.05" style="width:90px;text-align:right"></td><td class="tc" style="color:var(--text3)">${String(d).replace('.', ',')}</td></tr>`).join('')}
+    </tbody></table></div>
+    <button class="btn btn-primary" id="ev333-guardar" style="margin-top:10px" onclick="ev333Guardar_()">💾 Guardar coeficientes EV</button></div>`;
+  return h;
+}
+function sup333Tot_() {
+  const tc = {}, ta = { cria: 0, recria: 0, terminacion: 0 };
+  document.querySelectorAll('.sup333-in').forEach(i => { const v = Number(i.value) || 0; tc[i.dataset.campo] = (tc[i.dataset.campo] || 0) + v; ta[i.dataset.act] += v; });
+  Object.entries(tc).forEach(([c, v]) => { const e = document.querySelector(`[data-sup-tot="${c}"]`); if (e) e.textContent = fn(v); });
+  Object.entries(ta).forEach(([a, v]) => { const e = document.querySelector(`[data-sup-act="${a}"]`); if (e) e.textContent = fn(v); });
+  const e = document.querySelector('[data-sup-all]'); if (e) e.textContent = fn(ta.cria + ta.recria + ta.terminacion);
+}
+async function sup333Recargar_(ent) { invalidateCache(ent); try { await loadEntity(ent, true); } catch (e) { } S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; render(); }
+async function sup333Guardar_() {
+  const btn = document.getElementById('sup333-guardar'); if (btn) { btn.disabled = true; btn.textContent = '⏳ Guardando…'; }
+  try {
+    const rows = (S.cache.superficie_actividad || []).filter(r => String(r.campana_id) === String(S._supCamp));
+    for (const i of document.querySelectorAll('.sup333-in')) {
+      const v = Number(i.value) || 0, cid = i.dataset.campo, act = i.dataset.act;
+      const ex = rows.filter(r => String(r.campo_id) === String(cid) && actNorm333_(r.actividad) === act);
+      if (ex.length) {
+        if (Number(ex[0].hectareas) !== v) await apiCall('update', { body: { entity: 'superficie_actividad', id: ex[0].sup_id, data: { ...ex[0], hectareas: v } } });
+        for (const r of ex.slice(1)) await apiCall('delete', { body: { entity: 'superficie_actividad', id: r.sup_id } });
+      } else if (v > 0) {
+        await apiCall('create', { body: { entity: 'superficie_actividad', data: { campana_id: S._supCamp, campo_id: cid, actividad: act, hectareas: v, observacion: '' } } });
+      }
+    }
+    toast('✓ Hectáreas guardadas', 'ok'); await sup333Recargar_('superficie_actividad');
+  } catch (err) {
+    toast(/desconocida/i.test(err.message) ? 'El servidor todavía no tiene la hoja de hectáreas: hay que publicar el backend v34.' : err.message, 'err');
+    if (btn) { btn.disabled = false; btn.textContent = '💾 Guardar hectáreas'; }
+  }
+}
+function sup333CopiarAnterior_() {
+  const camps = (S.cache.campanas || []).slice().sort((a, b) => String(a.fecha_inicio).localeCompare(String(b.fecha_inicio)));
+  const i = camps.findIndex(c => String(c.campana_id) === String(S._supCamp));
+  const ant = i > 0 ? camps[i - 1] : null;
+  if (!ant) { toast('No hay campaña anterior.', 'err'); return; }
+  const rows = (S.cache.superficie_actividad || []).filter(r => String(r.campana_id) === String(ant.campana_id));
+  if (!rows.length) { toast('La campaña ' + ant.nombre + ' no tiene hectáreas cargadas.', 'err'); return; }
+  document.querySelectorAll('.sup333-in').forEach(inp => { const r = rows.find(x => String(x.campo_id) === inp.dataset.campo && actNorm333_(x.actividad) === inp.dataset.act); inp.value = r ? Number(r.hectareas) || '' : ''; });
+  sup333Tot_(); toast('Copiadas de ' + ant.nombre + '. Revisalas y tocá Guardar.', 'ok');
+}
+async function ev333Guardar_() {
+  const btn = document.getElementById('ev333-guardar'); if (btn) { btn.disabled = true; btn.textContent = '⏳ Guardando…'; }
+  try {
+    const rows = S.cache.ev_coeficientes || [];
+    for (const i of document.querySelectorAll('.ev333-in')) {
+      const c = i.dataset.cat, v = Number(i.value);
+      if (i.value === '' || isNaN(v)) continue;
+      const ex = rows.find(r => String(r.categoria || '').toLowerCase().trim() === c);
+      if (ex) { if (Number(ex.coef) !== v) await apiCall('update', { body: { entity: 'ev_coeficientes', id: ex.ev_id, data: { ...ex, coef: v } } }); }
+      else await apiCall('create', { body: { entity: 'ev_coeficientes', data: { categoria: c, coef: v, observacion: '' } } });
+    }
+    toast('✓ Coeficientes EV guardados', 'ok'); await sup333Recargar_('ev_coeficientes');
+  } catch (err) {
+    toast(/desconocida/i.test(err.message) ? 'El servidor todavía no tiene la hoja de coeficientes EV: hay que publicar el backend v34.' : err.message, 'err');
+    if (btn) { btn.disabled = false; btn.textContent = '💾 Guardar coeficientes EV'; }
+  }
+}
 // ── MARGEN BRUTO ──────────────────────────────────────────────────────────
 function periodoPreset_(preset) {
   const hoy = new Date();
@@ -17485,6 +17676,43 @@ function buildMargenBruto() {
       <div style="font-size:12px;color:var(--text2);margin-top:8px;line-height:1.5">ℹ <strong>Resultado por tenencia</strong>: lo que se ganó o perdió solo por tener la hacienda mientras cambiaba su precio. Es la existencia inicial (las mismas cabezas y kilos) valorizada al precio del corte (${fd(fechaStockGlobal_)}) menos su valor al precio de inicio (${fechaEIMB328_}). <strong>Resultado productivo</strong> = margen bruto − tenencia: lo que generó el trabajo (kilos, terneros, cabezas); es lo mismo que valorizar la existencia inicial y la final al mismo precio, el del corte.${moneda === 'USD' ? ' En U$S la existencia inicial a precio del corte se pasa al dólar del corte: si la hacienda subió menos que el dólar, la tenencia da negativa.' : ''} Las compras y cesiones de la campaña no entran (se registran a su precio del día); las transferencias internas no cambian estos números.</div>`;
     return t;
   }
+  // v333 -- Resultados por hectárea y carga animal, por actividad y total.
+  function datosPorHa333_() {
+    const U = moneda === 'USD';
+    const rods = { cria: rodeosTodos().filter(r => normAct_(r.actividad) === 'cria'), recria: rodeosTodos().filter(r => normAct_(r.actividad) === 'recria'), terminacion: rodeosEngordeValidos_() };
+    let kg = {}; try { kg = kgProducidosMB324_(campSelecObjMB, corteGlobal) || {}; } catch (e) { }
+    const fIni = fechaInicioCampana333_(campSelecMB);
+    const lst = [['cria', 'Cría', rCria], ['recria', 'Recría', rRec], ['terminacion', 'Terminación', rEng]].map(([k, nom, r]) => {
+      const d = r.detalle || {}, dd = U ? _u320(d) : d;
+      const ha = haActividad333_(campSelecMB, k).ha;
+      const mg = U ? r.margenUSD : r.margen, tn = U ? (Number(d.tenUSD) || 0) : (Number(d.ten) || 0);
+      const costo = (Number(dd.egAlim) || 0) + (Number(dd.egVet) || 0) + (Number(dd.egSueldos) || 0) + (Number(dd.egHonVet) || 0);
+      let C = null; try { C = cargaMedia333_(rods[k], k, fIni, fechaStockGlobal_); } catch (e) { }
+      return { k, nom, ha, mg, tn, costo, kg: k === 'terminacion' ? null : (k === 'cria' ? kg.cria : kg.recria), cab: C ? (k === 'cria' ? C.cabSinPie : C.cab) : null, ev: C ? C.ev : null };
+    });
+    const ha = lst.reduce((a, x) => a + x.ha, 0);
+    const tot = { k: 'total', nom: 'Total consolidado', ha, mg: U ? marTotalUSD : marTotal, tn: lst.reduce((a, x) => a + x.tn, 0), costo: lst.reduce((a, x) => a + x.costo, 0), kg: null,
+      cab: lst.every(x => x.cab !== null) ? lst.reduce((a, x) => a + x.cab, 0) : null, ev: lst.every(x => x.ev !== null) ? lst.reduce((a, x) => a + x.ev, 0) : null };
+    return { lst, tot, faltan: lst.filter(x => !(x.ha > 0)).map(x => x.nom) };
+  }
+  function tablaPorHa333_() {
+    const P = datosPorHa333_();
+    if (!(P.tot.ha > 0)) return `<div style="font-size:13px;color:var(--text2)">⚠ No hay hectáreas cargadas para esta campaña. Cargalas en <button class="btn btn-ghost btn-sm" onclick="goto('superficie_actividad')">🗺 Hectáreas por actividad y EV</button>.</div>`;
+    const fmS = v => (v < 0 ? '-' : '') + (moneda === 'USD' ? 'U$D ' : '$ ') + fn(Math.round(Math.abs(v)));
+    const col = v => v >= 0 ? 'var(--green-text)' : 'var(--red-text)';
+    const q = (v, ha) => ha > 0 && v !== null && v !== undefined ? v / ha : null;
+    let t = `<table class="dt"><thead><tr><th>Actividad</th><th class="tc">Hectáreas</th><th class="tc">Margen bruto / ha</th><th class="tc">Productivo / ha</th><th class="tc">Tenencia / ha</th><th class="tc">Costo directo / ha</th><th class="tc">Kg producidos / ha</th><th class="tc">Carga EV / ha</th><th class="tc">Cab / ha</th></tr></thead><tbody>`;
+    [...P.lst, P.tot].forEach(x => {
+      const est = x.k === 'total';
+      const m = q(x.mg, x.ha), pr = q(x.mg - x.tn, x.ha), tn = q(x.tn, x.ha), co = q(x.costo, x.ha), kg = q(x.kg, x.ha), ev = q(x.ev, x.ha), cb = q(x.cab, x.ha);
+      t += `<tr${est ? ' style="background:var(--bg2);font-weight:800"' : ''}><td style="font-weight:600">${x.nom}</td><td class="tc">${x.ha > 0 ? fn(x.ha) : '—'}</td>
+        <td class="tc" style="font-weight:700;color:${m !== null ? col(m) : ''}">${m !== null ? fmS(m) : '—'}</td><td class="tc">${pr !== null ? fmS(pr) : '—'}</td><td class="tc">${tn !== null ? fmS(tn) : '—'}</td><td class="tc">${co !== null ? fmS(co) : '—'}</td>
+        <td class="tc">${kg !== null ? fn(kg, 0) + ' kg' : '—'}</td><td class="tc">${ev !== null ? fn(ev, 2) : '—'}</td><td class="tc">${cb !== null ? fn(cb, 2) : '—'}</td></tr>`;
+    });
+    t += `</tbody></table>
+      <div style="font-size:12px;color:var(--text2);margin-top:8px;line-height:1.5">ℹ Hectáreas de cada actividad en cada campo para esta campaña (Hectáreas por actividad y EV). El total usa el margen consolidado sobre ${fn(P.tot.ha)} ha. Carga animal con la existencia media de la campaña (inicio, cierre de cada mes y corte); en Cría las cabezas no incluyen terneros al pie y el ternero al pie es 0 EV. En Terminación no se muestran kg/ha: los corrales comen alimento que viene de afuera.${P.faltan.length ? ' <strong>Sin hectáreas:</strong> ' + P.faltan.join(', ') + '.' : ''}</div>`;
+    return t;
+  }
   // Formateador para los totales/subtotales principales: en modo U$S usa el
   // valor YA CONVERTIDO por transacción (vUSD) directo, sin volver a convertir
   // — a diferencia de fmMB(), que asume que el valor que recibe está en ARS y
@@ -17708,6 +17936,7 @@ function buildMargenBruto() {
       <div class="panel-title">⚖ ¿De dónde sale el margen? Resultado productivo y por tenencia</div>
       ${tablaTenencia328_()}
     </div>`;
+    try { h += `<div class="panel"><div class="panel-title">🗺 Resultados por hectárea y carga animal</div>${tablaPorHa333_()}</div>`; } catch (e) { console.warn('por ha MB', e); } // v333
 
     h += `<div style="display:grid;grid-template-columns:1.3fr 1fr;gap:16px;margin-bottom:20px;align-items:stretch">
       <div class="panel" style="margin-bottom:0;display:flex;flex-direction:column">
@@ -18089,6 +18318,7 @@ function buildMargenBruto() {
           sumaIng: U ? ingTotalUSD : ingTotal, sumaEg: U ? egTotalUSD : egTotal, internas: U ? internasUSD : internasARS,
           internasDet: { criaRec: val(rCria.detalle,'ingCesiones'), recTerm: val(rRec.detalle,'ingCesEng'), repos: val(rRec.detalle,'ingReposicionACria') } },
         acts,
+        porHa: (function () { try { return datosPorHa333_(); } catch (e) { return null; } })(), // v333
         tenencia: (function () { // v328
           const fEI = (campanaAnteriorA_(campSelecMB) || {}).fecha_fin || (campSelecObjMB && campSelecObjMB.fecha_inicio);
           const dA = [rCria, rRec, rEng].map(r => (r.detalle.tenDet || {}).ARS || { ini: 0, cor: 0, filas: [] });
@@ -18219,6 +18449,7 @@ function buildMargenBruto() {
     ].sort((a,b)=>b.margen-a.margen);
     h += `<div class="panel"><div class="panel-title">📊 Resultado por actividad</div>${tablaActs320_(acts, true)}</div>`;
     h += `<div class="panel"><div class="panel-title">⚖ ¿De dónde sale el margen? Resultado productivo y por tenencia</div>${tablaTenencia328_()}</div>`;
+    try { h += `<div class="panel"><div class="panel-title">🗺 Resultados por hectárea y carga animal</div>${tablaPorHa333_()}</div>`; } catch (e) { console.warn('por ha MB', e); } // v333
 
     if (mortTot>0 || mortResMB320_.tot.nacMuertos) {
       const M = mortResMB320_.muertes;
@@ -20068,6 +20299,43 @@ function buildInformeDirectorioHtml_(D) {
     addPage('Resultado económico', title, body);
   })();
 
+  // =================================================================== 4c. RESULTADOS POR HECTÁREA (v333)
+  (function () {
+    var PH = D.porHa;
+    if (!PH || !PH.tot || !(num(PH.tot.ha) > 0)) return;
+    var rows = PH.lst.concat([PH.tot]);
+    var q = function (v, ha) { return num(ha) > 0 && has(v) ? num(v) / num(ha) : null; };
+    var cell = function (v, kind) { if (v === null) return '<td style="color:' + MU + ';">—</td>'; var neg = v < 0 ? ' style="color:' + TC + ';"' : ''; return '<td' + neg + '>' + (kind === 'kg' ? fmt(v) + NB + 'kg' : kind === 'ev' ? fmt(v, 2) : tab(v)) + '</td>'; };
+    var tb = '<table class="t"><tr><th>Actividad</th><th>Hectáreas</th><th>Utilidad / ha</th><th>Productivo / ha</th><th>Tenencia / ha</th><th>Costo directo / ha</th><th>Kg / ha</th><th>EV / ha</th></tr>';
+    rows.forEach(function (x) {
+      var tot = x.k === 'total';
+      tb += '<tr' + (tot ? ' class="tot"' : '') + '><td>' + (tot ? 'Total' : '<b>' + esc(x.nom) + '</b>') + '</td><td>' + (num(x.ha) > 0 ? fmt(x.ha) : '—') + '</td>' +
+        cell(q(x.mg, x.ha)).replace('<td', '<td style="font-weight:700;"').replace('style="font-weight:700;" style=', 'style=') + cell(q(num(x.mg) - num(x.tn), x.ha)) + cell(q(x.tn, x.ha)) + cell(q(x.costo, x.ha)) + cell(q(x.kg, x.ha), 'kg') + cell(q(x.ev, x.ha), 'ev') + '</tr>';
+    });
+    tb += '</table>';
+    // barras: utilidad por ha
+    var cols = { cria: DG2, recria: DG, terminacion: OL, total: TC };
+    var list = rows.filter(function (x) { return num(x.ha) > 0; }).map(function (x) { return [x.k === 'total' ? 'Total' : x.nom, num(x.mg) / num(x.ha), cols[x.k] || DG]; });
+    var mx = Math.max.apply(null, list.map(function (z) { return Math.abs(z[1]); }).concat([1]));
+    var W = 440, rowh = 62, x0 = 120, b = '';
+    list.forEach(function (z, k) {
+      var y = k * rowh + 8, w = Math.max(Math.abs(z[1]) / mx * (W - x0 - 110), 2);
+      b += t(0, y + 30, esc(z[0]), 14, INK, 'start', z[0] === 'Total' ? 700 : 400);
+      b += r(x0, y + 10, w, 34, z[1] < 0 ? TC2 : z[2]);
+      b += t(x0 + w + 8, y + 33, (z[1] < 0 ? '−' : '') + chartV(Math.abs(z[1])), 14, z[0] === 'Total' ? TC : INK, 'start', 700);
+    });
+    var ch = svg(W, list.length * rowh + 16, b);
+    var T = PH.tot, uHa = num(T.mg) / num(T.ha);
+    var byk = {}; PH.lst.forEach(function (x) { byk[x.k] = x; });
+    var hT = function (v) { return USD ? 'U$S' + NB + fmt(v) : '$' + fmt(v / 1e6, 2) + NB + 'M'; };
+    var parts = PH.lst.filter(function (x) { return num(x.ha) > 0; }).sort(function (a, b) { return num(b.mg) / num(b.ha) - num(a.mg) / num(a.ha); }).map(function (x) { return x.nom + ' ' + hT(num(x.mg) / num(x.ha)); });
+    var title = 'Cada hectárea dejó ' + hT(uHa) + ' de utilidad: ' + parts.join(', ');
+    var nota = '<div class="note" style="margin-top:10px;line-height:1.5;">Hectáreas de cada actividad en cada campo para esta campaña: ' + fmt(T.ha) + ' ha en total. La carga animal (EV/ha) usa la existencia media de la campaña; el ternero al pie va incluido en la vaca. Terminación no muestra kg/ha porque los corrales comen alimento que viene de afuera; su utilidad por hectárea es alta por la misma razón.' + (PH.faltan && PH.faltan.length ? ' Sin hectáreas cargadas: ' + esc(PH.faltan.join(', ')) + '.' : '') + '</div>';
+    var body = '<div class="row"><div class="col" style="width:700px;"><div class="lbl">Resultados por hectárea · ' + (USD ? 'U$S' : 'pesos') + '</div>' + tb + nota + '</div>' +
+      '<div class="col" style="flex:1;"><div class="lbl">Utilidad por hectárea · ' + chartUnit + '</div>' + ch + '</div></div>';
+    addPage('Resultado económico', title, body);
+  })();
+
   // =================================================================== 5. DETALLE INGRESOS Y EGRESOS
   (function () {
     var C_EXF = DG, C_VTA = TC, C_TR = GD2, C_EXI = DG, C_ALI = OL, C_VET = TC2, C_SUE = GD, C_HON = GY, C_COM = BL;
@@ -21271,7 +21539,7 @@ async function exportarStockExcel_(campoId) {
       ternero: 0.4, ternera: 0.4,
       novillo: 0.9, novillito: 0.6,
     };
-    const evCoef_ = cat => EV_COEF[cat] !== undefined ? EV_COEF[cat] : 0.6;
+    const evCoef_ = cat => { try { return evCoef333_(cat, ''); } catch (e) { return EV_COEF[cat] !== undefined ? EV_COEF[cat] : 0.6; } }; // v333 -- coeficientes editables
 
     const nombreMesLargo_ = mesStr => {
       const [y,mo] = mesStr.split('-');
