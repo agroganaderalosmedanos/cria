@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_330';
+const APP_VERSION = 'index_consolidado_4_6_155_331';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -12233,7 +12233,8 @@ function egConversionMS_(rodeoId, hastaFecha, kgProducidos) {
 function egPrecioVigenteProducto_(productoId, fecha) {
   const compras = (S.cache.compras_insumos || [])
     .filter(c => String(c.producto_id) === String(productoId) && (Number(c.precio_unitario) || 0) > 0)
-    .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+    // v331 -- dos precios el mismo día: gana el ÚLTIMO cargado (compra_id mayor), no uno al azar
+    .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)) || (Number(b.compra_id) || 0) - (Number(a.compra_id) || 0));
   if (!compras.length) return 0;
   // Precio vigente = última compra anterior o igual a la fecha del consumo
   const vigente = fecha
@@ -16046,6 +16047,12 @@ function attachInsumosEvents() {
       }
       btn.disabled = true; btn.textContent = '⏳...';
       try {
+        // v331 -- si ese día ya hay una valorización del producto, se REEMPLAZA (antes se sumaba otra y quedaban repetidas)
+        const mismaFecha331 = (S.cache.compras_insumos || []).filter(c => String(c.producto_id) === String(pid) && String(c.fecha) === String(fecha) && !(Number(c.cantidad) > 0));
+        if (mismaFecha331.length) {
+          await apiCall('update', { body: { entity: 'compras_insumos', id: mismaFecha331[0].compra_id, data: { ...mismaFecha331[0], precio_unitario: precio } } });
+          for (const c of mismaFecha331.slice(1)) await apiCall('delete', { body: { entity: 'compras_insumos', id: c.compra_id } });
+        } else
         // Registra una compra de 1 unidad con el nuevo precio — sirve como registro de precio vigente
         // sin afectar el stock significativamente (cantidad = 0.001 para no distorsionar inventario)
         await apiCall('create', { body: { entity: 'compras_insumos', data: {
@@ -16106,14 +16113,16 @@ function ip330Datos_() {
   const cons = (S.cache.consumos_insumos || []).filter(c => String(c.producto_id) === pid);
   const esKg = ip330EsKg_(p);
   const filas = ip330Meses_(camp).map(ym => {
-    const enMes = recs.filter(c => String(c.fecha || '').slice(0, 7) === ym).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+    const enMes = recs.filter(c => String(c.fecha || '').slice(0, 7) === ym).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || (Number(a.compra_id) || 0) - (Number(b.compra_id) || 0));
+    const usado = {}; enMes.forEach(c => { usado[c.fecha] = c.compra_id; }); // v331 -- el último cargado de cada día es el que se usa
+    enMes.forEach(c => { c._ipUsado = String(usado[c.fecha]) === String(c.compra_id); });
     const consMes = cons.filter(c => String(c.fecha || '').slice(0, 7) === ym);
     let cant = 0, costo = 0;
     consMes.forEach(c => { const q = Number(c.cantidad) || 0; cant += q; costo += q * egPrecioVigenteProducto_(pid, c.fecha); });
     const vigIni = egPrecioVigenteProducto_(pid, ym + '-01');
     const porFecha = {}; enMes.forEach(c => { porFecha[c.fecha] = (porFecha[c.fecha] || 0) + 1; });
     const dup = Object.values(porFecha).some(n => n > 1);
-    const sosp = esKg && enMes.some(c => Number(c.precio_unitario) > IP330_UMBRAL_KG_);
+    const sosp = esKg && enMes.some(c => c._ipUsado && Number(c.precio_unitario) > IP330_UMBRAL_KG_);
     const vigSosp = esKg && !enMes.length && vigIni > IP330_UMBRAL_KG_;
     const sinPrecio = !enMes.length && !vigIni;
     return { ym, enMes, cant, costo, vigIni, dup, sosp: sosp || vigSosp, sinPrecio, nCons: consMes.length };
@@ -16141,7 +16150,7 @@ function buildInsumosPrecios330_() {
   if (nSosp || nDup || nSin) {
     h += `<div style="background:var(--red-bg,#fdecea);border:1px solid var(--red);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:13px">
       ${nSosp ? `<div>⚠ <strong>${nSosp} ${nSosp === 1 ? 'mes tiene' : 'meses tienen'} un precio de más de $ ${fn(IP330_UMBRAL_KG_)} por kg</strong>: parece cargado por tonelada. <button class="btn btn-primary btn-sm" onclick="ip330DividirSospechosos_()">Corregir: dividir por 1.000</button></div>` : ''}
-      ${nDup ? `<div style="margin-top:4px">⚠ <strong>${nDup} ${nDup === 1 ? 'mes tiene' : 'meses tienen'} dos precios el mismo día</strong>: el sistema puede tomar cualquiera de los dos. Borrá el que sobra (🗑) o cargá el precio del mes, que reemplaza a las valorizaciones.</div>` : ''}
+      ${nDup ? `<div style="margin-top:4px">⚠ <strong>${nDup} ${nDup === 1 ? 'mes tiene' : 'meses tienen'} dos precios el mismo día</strong>: el sistema puede tomar cualquiera de los dos. Se usa el último cargado (los demás aparecen tachados). <button class="btn btn-secondary btn-sm" onclick="ip330LimpiarRepetidos_()">Borrar las valorizaciones tachadas</button></div>` : ''}
       ${nSin ? `<div style="margin-top:4px">⚠ <strong>${nSin} ${nSin === 1 ? 'mes' : 'meses'} sin ningún precio</strong> hasta hoy.</div>` : ''}
     </div>`;
   }
@@ -16151,7 +16160,7 @@ function buildInsumosPrecios330_() {
   D.filas.forEach(f => {
     const regs = f.enMes.map(c => {
       const val = ip330EsValuacion_(c), mal = D.esKg && Number(c.precio_unitario) > IP330_UMBRAL_KG_;
-      return `<div style="white-space:nowrap;${mal ? 'color:var(--red);font-weight:700' : ''}">${fd(c.fecha).slice(0, 5)} · ${fP(Number(c.precio_unitario))} <span style="font-size:11px;color:var(--text3);font-weight:400">${val ? 'valorización' : 'compra ' + fn(Number(c.cantidad)) + ' ' + u}</span>
+      return `<div style="white-space:nowrap;${!c._ipUsado ? 'text-decoration:line-through;color:var(--text3);' : ''}${mal && c._ipUsado ? 'color:var(--red);font-weight:700' : ''}" title="${c._ipUsado ? 'Este es el precio que se usa' : 'No se usa: ese mismo día hay otro cargado después'}">${fd(c.fecha).slice(0, 5)} · ${fP(Number(c.precio_unitario))} <span style="font-size:11px;color:var(--text3);font-weight:400">${val ? 'valorización' : 'compra ' + fn(Number(c.cantidad)) + ' ' + u}</span>
         <a href="javascript:void(0)" title="Editar precio" onclick="ip330Editar_('${c.compra_id}')">✎</a>${val ? ` <a href="javascript:void(0)" title="Borrar" onclick="ip330Borrar_('${c.compra_id}')">🗑</a>` : ''}</div>`;
     }).join('') || '<span style="color:var(--text3)">—</span>';
     const est = f.sosp ? '<span style="color:var(--red);font-weight:700">⚠ parece por tonelada</span>'
@@ -16230,6 +16239,14 @@ async function ip330Borrar_(id) {
   if (!ip330EsValuacion_(c)) { toast('Las compras no se borran desde acá (solo se corrige su precio).', 'err'); return; }
   if (!confirm(`¿Borrar la valorización del ${fd(c.fecha)} de $ ${fn(Number(c.precio_unitario), 2)}?`)) return;
   try { await apiCall('delete', { body: { entity: 'compras_insumos', id: c.compra_id } }); toast('✓ Borrada', 'ok'); await ip330Refrescar_(); }
+  catch (err) { toast(err.message, 'err'); }
+}
+async function ip330LimpiarRepetidos_() { // v331
+  const D = ip330Datos_(); if (!D) return;
+  const lst = []; D.filas.forEach(f => f.enMes.forEach(c => { if (!c._ipUsado && ip330EsValuacion_(c)) lst.push(c); }));
+  if (!lst.length) { toast('No hay valorizaciones repetidas para borrar (las compras no se borran).', 'err'); return; }
+  if (!confirm(`Se van a borrar ${lst.length} valorización(es) de "${D.p.nombre}" que no se usan porque ese mismo día hay otra cargada después:\n\n` + lst.map(c => fd(c.fecha) + ': $ ' + fn(Number(c.precio_unitario), 2)).join('\n') + '\n\n¿Continuar?')) return;
+  try { for (const c of lst) await apiCall('delete', { body: { entity: 'compras_insumos', id: c.compra_id } }); toast('✓ ' + lst.length + ' borrada(s)', 'ok'); await ip330Refrescar_(); }
   catch (err) { toast(err.message, 'err'); }
 }
 async function ip330DividirSospechosos_() {
@@ -17127,7 +17144,7 @@ function mbControlDatos_(campanaId, corte) {
   (S.cache.consumos_insumos || []).filter(c => enCamp(c.fecha, c.campana_id)).forEach(c => {
     const pn = prodPorId[String(c.producto_id)] ? prodPorId[String(c.producto_id)].nombre : 'producto ' + c.producto_id;
     if (!act(c.rodeo_id)) { fila(sIns, 'rojo', c.fecha, 'Consumo', pn + ' ' + fn(Number(c.cantidad) || 0) + ' — ' + (c.rodeo_id ? rn(c.rodeo_id) : 'sin rodeo'), 'El rodeo no es de Cría, Recría ni Terminación: el consumo no entra en el margen.'); return; }
-    const compras = (S.cache.compras_insumos || []).filter(x => String(x.producto_id) === String(c.producto_id) && Number(x.precio_unitario) > 0).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+    const compras = (S.cache.compras_insumos || []).filter(x => String(x.producto_id) === String(c.producto_id) && Number(x.precio_unitario) > 0).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)) || (Number(b.compra_id) || 0) - (Number(a.compra_id) || 0)); // v331
     const vig = compras.find(x => String(x.fecha) <= String(c.fecha));
     let tipo = '', ref = '';
     if (!compras.length) tipo = 'sin';
