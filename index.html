@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_333';
+const APP_VERSION = 'index_consolidado_4_6_155_334';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -2036,7 +2036,7 @@ function pageTitle(p) {
   const titles = {
     dashboard: 'Resultados Económicos Cría', dashboard_costos: 'Alimentación y Veterinaria', indices_reproduccion: 'Índices de Reproducción', costo_iatf: 'Costo IATF', estado_vientres: 'Estado de Vientres', precios_valorizacion: 'Precios para Valorización de Stock', servicios: 'Servicios', tactos: 'Tactos',
     abortos: 'Abortos', pariciones: 'Pariciones', mortandad: 'Mortandad',
-    home: '', recria_dashboard: 'Dashboard Recría', recria_dashboard_costos: 'Dashboard Recría', campanas: 'Campañas', cesiones_cria: 'Cesiones — Cría a Recría', cesiones_recria: 'Cesiones — Recría a Terminación', destetes: 'Destetes', movimientos: 'Movimientos de Hacienda', ventas: 'Ventas de Hacienda', stock_hacienda: 'Stock de Hacienda', compras_hacienda: 'Compras de Hacienda', insumos: 'Insumos', margenbruto: 'Margen Bruto Ganadero', config: 'Configuración', abm: 'ABM — Catálogos', precios_valorizacion: 'Hacienda — Precios del mes', cotizacion: 'Cotización U$S', sueldos: 'Sueldos', pesadas: 'Pesadas', engorde: 'Resultado Económico Terminación', engorde_costos: 'Resultado Económico Terminación', engorde_comparacion: 'Resultado Económico Terminación', engorde_proyeccion: 'Resultado Económico Terminación', engorde_cierre: 'Resultado Económico Terminación', engorde_historial: 'Resultado Económico Terminación', engorde_pesadas: 'Pesadas — Engorde', importar_fielddata: 'Importar Fielddata', importar_facturas: 'Importar facturas veterinaria',
+    home: '', recria_dashboard: 'Dashboard Recría', recria_dashboard_costos: 'Dashboard Recría', campanas: 'Campañas', cesiones_cria: 'Cesiones — Cría a Recría', cesiones_recria: 'Cesiones — Recría a Terminación', destetes: 'Destetes', movimientos: 'Movimientos de Hacienda', ventas: 'Ventas de Hacienda', stock_hacienda: 'Stock de Hacienda', compras_hacienda: 'Compras de Hacienda', insumos: 'Insumos', margenbruto: 'Margen Bruto Ganadero', config: 'Configuración', abm: 'ABM — Catálogos', precios_valorizacion: 'Hacienda — Precios del mes', cotizacion: 'Cotización U$S', sueldos: 'Sueldos', pesadas: 'Pesadas', engorde: 'Resultado Económico Terminación', engorde_costos: 'Resultado Económico Terminación', engorde_comparacion: 'Resultado Económico Terminación', engorde_proyeccion: 'Resultado Económico Terminación', engorde_cierre: 'Resultado Económico Terminación', engorde_historial: 'Resultado Económico Terminación', engorde_pesadas: 'Pesadas — Engorde', importar_fielddata: 'Importar Fielddata', importar_facturas: 'Importar facturas veterinaria', insumos_precios: 'Insumos — Precios del mes', superficie_actividad: 'Hectáreas por actividad y EV',
   };
   return titles[p] || p;
 }
@@ -16358,7 +16358,7 @@ function htmlPorHa333_(o) {
     ${o.ten !== null && o.ten !== undefined ? k('Productivo / ha', fm((o.margen - o.ten) / ha)) + k('Tenencia / ha', fm(o.ten / ha)) : ''}
     ${o.costo ? k('Costo directo / ha', fnMoneda_(o.costo / ha, mon), 'alimentación + veterinaria + sueldos + honorarios') : ''}
     ${o.act !== 'terminacion' && o.kg ? k('Kg producidos / ha', fn(o.kg / ha, 0) + ' kg') : ''}
-    ${C ? k('Carga animal', fn(C.ev / ha, 2) + ' EV/ha', fn((o.act === 'cria' ? C.cabSinPie : C.cab) / ha, 2) + ' cab/ha' + (o.act === 'cria' ? ' (sin terneros al pie)' : '')) : ''}
+    ${C ? k('Cabezas / ha', fn((o.act === 'cria' ? C.cabSinPie : C.cab) / ha, 2) + ' cab/ha', o.act === 'cria' ? 'sin terneros al pie' : 'existencia media de la campaña') + k('Carga animal (EV / ha)', fn(C.ev / ha, 2) + ' EV/ha', 'equivalente vaca') : ''}
   </div>`;
   if (C) h += `<div style="font-size:11px;color:var(--text3);margin-top:6px">Carga animal con la existencia media de la campaña: promedio de ${C.n} fechas (inicio ${fd(C.desde)}, cierre de cada mes y corte ${fd(C.hasta)}) = ${fn(o.act === 'cria' ? C.cabSinPie : C.cab, 0)} cab. y ${fn(C.ev, 0)} EV.${o.act === 'cria' ? ' Ternero al pie = 0 EV (va incluido en la vaca).' : ''}${o.act === 'terminacion' ? ' En Terminación no se muestran kg/ha: los corrales comen alimento que viene de afuera.' : ''} Hectáreas y coeficientes EV en <a href="javascript:void(0)" onclick="goto('superficie_actividad')">Hectáreas por actividad y EV</a>.</div>`;
   return h + `</div>`;
