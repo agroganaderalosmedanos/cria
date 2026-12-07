@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_319';
+const APP_VERSION = 'index_consolidado_4_6_155_320';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -397,6 +397,130 @@ function esMortandadPorParicion_(m) {
   if (!m) return false;
   const obs = String(m.observacion || '');
   return /\[pid:\d+\]/.test(obs) && /^Nacido muerto/i.test(obs);
+}
+// ══════════════════════════════════════════════════════════════════════
+// v320 -- CAUSA DE MORTANDAD y RESUMEN DE MUERTES DE CRÍA (Crist, 06/12/2026)
+// La causa sale del campo "causa" (combo en ✎ de Mortandad) o, si está vacío,
+// de la nota: primero "CAUSA: <palabra>" (como se le pidió a Nacho en
+// Fielddata) y si no, por palabras sueltas (puma, comido, parto, diarrea…).
+// Los registros "Nacido muerto … [pid:]" NO son muertes: el ternero nunca
+// estuvo en el stock y la madre sigue viva; se cuentan como nacidos muertos
+// desde Pariciones.
+// ══════════════════════════════════════════════════════════════════════
+// v320 -- usa la MISMA lista de causas que ya tenía la app (CAUSAS_MORT_, combo
+// de ✎ Mortandad y Excel de Pérdidas reproductivas). Orden: 1) campo Causa;
+// 2) nota con "CAUSA: <palabra>" (lo que se le pidió a Nacho en Fielddata);
+// 3) clasificarCausaMortandad_ sobre la nota.
+const CAUSA_PREDADOR_ = 'Predador (puma, ataque, peludo)';
+function causaDesdePalabra_(x) {
+  const t = String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  if (!t) return '';
+  if (/^(puma|predador|depred|ataque|zorro|perro|peludo|carancho)/.test(t)) return CAUSA_PREDADOR_;
+  if (/^part/.test(t)) return 'Parto distócico (de patas, lánguido, parteo)';
+  if (/^(diarr|neumo|respir|enferm)/.test(t)) return 'Enfermedad (diarrea, neumonía, otras)';
+  if (/^empast/.test(t)) return 'Empaste';
+  if (/^mellizo/.test(t)) return 'Mellizos';
+  if (/^(guacho|abandon)/.test(t)) return 'Guacho / abandono';
+  if (/^manejo/.test(t)) return 'Manejo (tuberculina, castración)';
+  if (/^frio/.test(t)) return 'Frío';
+  if (/^malforma/.test(t)) return 'Malformación congénita';
+  if (/^accid/.test(t)) return 'Accidente';
+  if (/^debil/.test(t)) return 'Débil / madre flaca';
+  if (/^bicher/.test(t)) return 'Bichera';
+  if (/^(sin causa|otra)/.test(t)) return 'Sin causa / sin dato';
+  return '';
+}
+function causaMortandad_(m) {
+  if (!m) return 'Sin causa / sin dato';
+  const reg = String(m.causa || '').trim();
+  if (reg && CAUSAS_MORT_.includes(reg)) return reg;
+  if (reg) { const k = causaDesdePalabra_(reg); if (k) return k; }
+  const t = String(m.observacion || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const mm = t.match(/causa\s*:\s*([a-z ]+)/);
+  if (mm) { const k = causaDesdePalabra_(mm[1]); if (k) return k; }
+  if (/comid[oa]s? por/.test(t)) return CAUSA_PREDADOR_; // "comido por el puma / los bichos / el peludo"
+  if (/empast/.test(t)) return 'Empaste';
+  return clasificarCausaMortandad_(m.observacion);
+}
+function esDepredacionMort_(m) { return causaMortandad_(m) === CAUSA_PREDADOR_; }
+
+// Resumen de muertes de Cría de una campaña (mismo filtro de campaña y corte
+// que calcMargenCriaCampana_). Lo usan el Dashboard de Cría, el Margen Bruto
+// (Reporte, Resultado económico, Resultados productivos) y el Excel.
+function mortandadCriaCampana_(campanaId, corte) {
+  const corteC = corte || today();
+  const camp = (S.cache.campanas || []).find(c => String(c.campana_id) === String(campanaId));
+  const activa = !!(camp && (camp.activa === true || String(camp.activa).toUpperCase() === 'TRUE'));
+  const enCamp = (fecha, cid) => (!activa || String(fecha || '') <= corteC) && campanaEfectiva_(fecha, cid) === String(campanaId);
+  const rodeos = (S.catalogs && S.catalogs.rodeos) || [];
+  const rPorId = Object.fromEntries(rodeos.map(r => [String(r.rodeo_id), r]));
+  const cria = r => r && normAct_(r.actividad) === 'cria';
+  const madres = {}; // nombre de rodeo madre -> fila
+  const fila = nombre => (madres[nombre] = madres[nombre] || { madre: nombre, vivos: 0, nacMuertos: 0, depred: 0, otras: 0 });
+  (S.cache.pariciones || []).forEach(p => {
+    const r = rPorId[String(p.rodeo_id)];
+    if (!cria(r) || !enCamp(p.fecha, p.campana_id)) return;
+    const f = fila(r.nombre);
+    f.vivos += Number(p.nacidos_vivos) || 0;
+    f.nacMuertos += Number(p.nacidos_muertos) || 0;
+  });
+  const muertes = { terneros: 0, vacas: 0, vaquillonas: 0, vacasVenta: 0, toros: 0, otros: 0 };
+  const causas = {}; let otrosTerneros = { depred: 0, otras: 0 };
+  (S.cache.mortandad || []).forEach(m => {
+    const r = rPorId[String(m.rodeo_id)];
+    if (!cria(r) || !enCamp(m.fecha, m.campana_id) || esMortandadPorParicion_(m)) return;
+    const n = Number(m.cantidad) || 1;
+    const cat = String(r.categoria || '').toLowerCase().trim();
+    const causa = causaMortandad_(m);
+    causas[causa] = (causas[causa] || 0) + n;
+    if (cat === 'ternero' || cat === 'ternera') {
+      muertes.terneros += n;
+      const mt = String(r.nombre || '').match(/^Terner[oa]s?\s*\((.+)\)\s*$/i);
+      const dep = causa === CAUSA_PREDADOR_;
+      if (mt && !/guacho/i.test(r.nombre)) { const f = fila(mt[1].trim()); if (dep) f.depred += n; else f.otras += n; }
+      else { if (dep) otrosTerneros.depred += n; else otrosTerneros.otras += n; }
+    } else if (cat === 'vaca') muertes.vacas += n;
+    else if (cat === 'vaquillona') muertes.vaquillonas += n;
+    else if (cat.indexOf('venta') >= 0) muertes.vacasVenta += n;
+    else if (cat === 'toro' || cat === 'torito') muertes.toros += n;
+    else muertes.otros += n;
+  });
+  const filas = Object.values(madres).filter(f => f.vivos || f.nacMuertos || f.depred || f.otras).sort((a, b) => b.vivos - a.vivos);
+  const sum = k => filas.reduce((s, f) => s + f[k], 0);
+  const tot = { vivos: sum('vivos'), nacMuertos: sum('nacMuertos'), depred: sum('depred') + otrosTerneros.depred, otras: sum('otras') + otrosTerneros.otras };
+  tot.perdida = tot.nacMuertos + tot.depred + tot.otras;
+  const totalMuertes = muertes.terneros + muertes.vacas + muertes.vaquillonas + muertes.vacasVenta + muertes.toros + muertes.otros;
+  return { filas, otrosTerneros, tot, muertes, totalMuertes, causas };
+}
+// Cuadro "Nacidos y muertes de terneros" por rodeo de madres (+ muertes de adultos)
+function htmlCuadroMortTerneros_(res, opts) {
+  opts = opts || {};
+  if (!res || (!res.tot.vivos && !res.totalMuertes && !res.tot.nacMuertos)) return '<div style="font-size:12px;color:var(--text3)">Sin pariciones ni muertes en la campaña.</div>';
+  const pct = (a, b) => b > 0 ? (a / b * 100).toFixed(1).replace('.', ',') + '%' : '—';
+  const td = 'padding:4px 8px;text-align:right';
+  let h = `<table class="dt" style="font-size:12.5px"><thead><tr><th>Rodeo de madres</th><th class="tr">Nacidos vivos</th><th class="tr">Nacidos muertos</th><th class="tr">Muertos por depredación</th><th class="tr">Muertos otras causas</th><th class="tr">Pérdida total</th><th class="tr">% s/ nacidos</th></tr></thead><tbody>`;
+  res.filas.forEach(f => {
+    const per = f.nacMuertos + f.depred + f.otras;
+    h += `<tr><td>${f.madre}</td><td style="${td}">${fn(f.vivos)}</td><td style="${td}">${fn(f.nacMuertos)}</td><td style="${td}">${fn(f.depred)}</td><td style="${td}">${fn(f.otras)}</td><td style="${td};font-weight:600">${fn(per)}</td><td style="${td}">${pct(per, f.vivos + f.nacMuertos)}</td></tr>`;
+  });
+  const ot = res.otrosTerneros;
+  if (ot.depred || ot.otras) h += `<tr><td style="color:var(--text2)">Otros terneros (guachos / sin madre)</td><td style="${td}">—</td><td style="${td}">—</td><td style="${td}">${fn(ot.depred)}</td><td style="${td}">${fn(ot.otras)}</td><td style="${td};font-weight:600">${fn(ot.depred + ot.otras)}</td><td style="${td}">—</td></tr>`;
+  const T = res.tot;
+  h += `<tr style="font-weight:800;background:var(--bg2)"><td>Total</td><td style="${td}">${fn(T.vivos)}</td><td style="${td}">${fn(T.nacMuertos)} <span style="font-weight:400;font-size:11px">(${pct(T.nacMuertos, T.vivos + T.nacMuertos)})</span></td><td style="${td}">${fn(T.depred)}</td><td style="${td}">${fn(T.otras)}</td><td style="${td}">${fn(T.perdida)}</td><td style="${td}">${pct(T.perdida, T.vivos + T.nacMuertos)}</td></tr>`;
+  h += `</tbody></table>`;
+  const M = res.muertes;
+  const partes = [];
+  if (M.terneros) partes.push(`${fn(M.terneros)} terneros`);
+  if (M.vacas) partes.push(`${fn(M.vacas)} vaca${M.vacas === 1 ? '' : 's'}`);
+  if (M.vaquillonas) partes.push(`${fn(M.vaquillonas)} vaquillona${M.vaquillonas === 1 ? '' : 's'}`);
+  if (M.vacasVenta) partes.push(`${fn(M.vacasVenta)} vaca${M.vacasVenta === 1 ? '' : 's'} venta`);
+  if (M.toros) partes.push(`${fn(M.toros)} toro${M.toros === 1 ? '' : 's'}`);
+  if (M.otros) partes.push(`${fn(M.otros)} otros`);
+  h += `<div style="font-size:12px;color:var(--text2);margin-top:6px">💀 <b>${fn(res.totalMuertes)}</b> muertes en Cría${partes.length ? ': ' + partes.join(' · ') : ''} — más <b>${fn(T.nacMuertos)}</b> nacidos muertos (no estuvieron en el stock).</div>`;
+  const cs = Object.entries(res.causas).sort((a, b) => b[1] - a[1]);
+  if (cs.length) h += `<div style="font-size:11.5px;color:var(--text3);margin-top:3px">Por causa: ${cs.map(([c, n]) => c + ' ' + fn(n)).join(' · ')}. La causa sale del campo Causa de Mortandad o, si está vacío, de la nota.</div>`;
+  if (T.vivos) h += `<div style="font-size:11.5px;color:var(--text3);margin-top:2px">Mortandad de terneros: ${fn(T.nacMuertos + T.depred + T.otras)} = ${fn(T.nacMuertos)} nacidos muertos + ${fn(T.depred + T.otras)} muertos después de nacer (${pct(T.depred + T.otras, T.vivos)} de los vivos).</div>`;
+  return h;
 }
 // Detecta si un Traslado de salida de un rodeo de vacas/vaquillonas NO debe
 // restar de "preñadas pendientes de parir". Cuatro casos confirmados por el
@@ -553,9 +677,7 @@ function rcIrCostos310_(tipo) {
 }
 function dashIrCostos_(tipo, act) {
   S._ciTipo = tipo || 'Alimentación';
-  S._ciAct = act || 'cria';
-  S._ciAbiertos = {};
-  goto('dashboard_costos');
+  return ciIrActividad320_(act || 'cria'); // v320
 }
 function fd(dateStr) {
   if (!dateStr) return '—';
@@ -1750,6 +1872,7 @@ async function goto(page) {
       if (!S.margenBrutoPeriodo) S.margenBrutoPeriodo = periodoPreset_('anio');
       try { await calcularMargenBruto_(); } catch (err) { toast(err.message, 'err'); }
     }
+    S._mbCargaIntentada = true; // v320
   }
   render();
 }
@@ -3355,7 +3478,7 @@ function efRecriaCampanaStockPorRodeo_(campanaId) {
   const ventasC = (S.cache.ventas || []).filter(v => rodeosRecIds.has(String(v.rodeo_id)) && campanaEfectiva_(v.fecha_salida, v.campana_id) === String(campanaId));
   ventasC.forEach(v => { stockPorRodeo[String(v.rodeo_id)] = (stockPorRodeo[String(v.rodeo_id)]||0) - (Number(v.cant_animales)||0); });
   const mortandadC = (S.cache.mortandad || []).filter(m => rodeosRecIds.has(String(m.rodeo_id)) && campanaEfectiva_(m.fecha, m.campana_id) === String(campanaId));
-  mortandadC.forEach(m => { stockPorRodeo[String(m.rodeo_id)] = (stockPorRodeo[String(m.rodeo_id)]||0) - (Number(m.cantidad)||1); });
+  mortandadC.forEach(m => { if (esMortandadPorParicion_(m)) return; stockPorRodeo[String(m.rodeo_id)] = (stockPorRodeo[String(m.rodeo_id)]||0) - (Number(m.cantidad)||1); });
   return stockPorRodeo;
 }
 
@@ -3414,7 +3537,7 @@ function efTerminacionCampanaStockPorRodeo_(campanaId) {
   const ventasC = (S.cache.ventas || []).filter(v => rodeosIds.has(String(v.rodeo_id)) && campanaEfectiva_(v.fecha_salida, v.campana_id) === String(campanaId));
   ventasC.forEach(v => { stockPorRodeo[String(v.rodeo_id)] = (stockPorRodeo[String(v.rodeo_id)]||0) - (Number(v.cant_animales)||0); });
   const mortandadTC = (S.cache.mortandad || []).filter(m => rodeosIds.has(String(m.rodeo_id)) && campanaEfectiva_(m.fecha, m.campana_id) === String(campanaId));
-  mortandadTC.forEach(m => { stockPorRodeo[String(m.rodeo_id)] = (stockPorRodeo[String(m.rodeo_id)]||0) - (Number(m.cantidad)||1); });
+  mortandadTC.forEach(m => { if (esMortandadPorParicion_(m)) return; stockPorRodeo[String(m.rodeo_id)] = (stockPorRodeo[String(m.rodeo_id)]||0) - (Number(m.cantidad)||1); });
   return stockPorRodeo;
 }
 
@@ -3710,6 +3833,7 @@ function buildDashboard() {
   });
   // Restar mortandad — igual que el backend getStockTodos, respetando la fecha de corte
   mortandadCria.forEach(m => {
+    if (esMortandadPorParicion_(m)) return; // nacido muerto: la madre sigue viva
     stockPorRodeo[String(m.rodeo_id)] = (stockPorRodeo[String(m.rodeo_id)]||0) - (Number(m.cantidad)||1);
   });
 
@@ -3892,7 +4016,7 @@ function buildDashboard() {
   // del Margen Bruto, sin recalcular todo de nuevo ahí.
   const clasCria = clasificarTrasladosActividad_(rodeosCriaIds, movs);
   const ventasCabCria = ventasCria.reduce((s,v) => s + (Number(v.cant_animales)||0), 0);
-  const mortCabCria = mortandadCria.filter(m => rodeosCriaIds.has(String(m.rodeo_id))).reduce((s,m) => s + (Number(m.cantidad)||1), 0);
+  const mortCabCria = mortandadCria.filter(m => rodeosCriaIds.has(String(m.rodeo_id)) && !esMortandadPorParicion_(m)).reduce((s,m) => s + (Number(m.cantidad)||1), 0);
 
   // ── Totales SIEMPRE EN ARS, para S._resultCria (que lee Margen Bruto Ganadero) ──
   // Los totales de arriba (totalVentas, totalCesiones, stockValCria...) se
@@ -4556,19 +4680,26 @@ function buildDashboard() {
   // este resumen no hacía).
   // v302 -- solo los de la campaña elegida (antes sumaba toda la historia: en 2027/2028 mostraba 116 muertes)
   const enCampDash302_ = x => campanaEfectiva_(x.fecha, x.campana_id) === String(campSelec) && (!esCampanaActivaCria || (x.fecha || '') <= corteCria);
-  const mortandadCriaFilt = (S.cache.mortandad || []).filter(m => rodeosCriaIds.has(String(m.rodeo_id)) && enCampDash302_(m));
+  const mortandadCriaFilt = (S.cache.mortandad || []).filter(m => rodeosCriaIds.has(String(m.rodeo_id)) && enCampDash302_(m) && !esMortandadPorParicion_(m)); // v320 -- nacido muerto no es una muerte
   const mortCriaTotal = mortandadCriaFilt.reduce((s, m) => s + (Number(m.cantidad) || 1), 0);
+  const mortResDash320_ = mortandadCriaCampana_(campSelec, corteCria);
   const abortosCriaFilt2 = (S.cache.abortos || []).filter(a => rodeosCriaIds.has(String(a.rodeo_id)) && enCampDash302_(a));
   const abortosCriaTotal2 = abortosCriaFilt2.length;
 
   if (mortCriaTotal > 0 || abortosCriaTotal2 > 0) {
     h += `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 16px;background:var(--bg2);border-radius:8px;margin-bottom:16px;flex-wrap:wrap;gap:8px">
       <div style="font-size:13px;color:var(--text2)">
-        ${mortCriaTotal>0?`💀 <strong>${fn(mortCriaTotal)}</strong> muerte${mortCriaTotal===1?'':'s'} en Cría`:''}${mortCriaTotal>0&&abortosCriaTotal2>0?' · ':''}${abortosCriaTotal2>0?`⊘ <strong>${fn(abortosCriaTotal2)}</strong> aborto${abortosCriaTotal2===1?'':'s'}`:''}
+        ${mortCriaTotal>0?`💀 <strong>${fn(mortCriaTotal)}</strong> muerte${mortCriaTotal===1?'':'s'} en Cría${mortResDash320_.tot.nacMuertos?` (+ ${fn(mortResDash320_.tot.nacMuertos)} nacidos muertos)`:''}`:''}${mortCriaTotal>0&&abortosCriaTotal2>0?' · ':''}${abortosCriaTotal2>0?`⊘ <strong>${fn(abortosCriaTotal2)}</strong> aborto${abortosCriaTotal2===1?'':'s'}`:''}
         <span style="font-size:11px;color:var(--text3);margin-left:6px">— ya restados del stock al cierre</span>
       </div>
       <button class="btn btn-ghost btn-sm" onclick="goto('mortandad_analisis')">☠ Ver detalle en Análisis de Mortandad</button>
     </div>`;
+  }
+  // v320 -- nacidos y muertes de terneros por rodeo de madres (con depredación)
+  if (mortResDash320_.tot.vivos || mortResDash320_.totalMuertes) {
+    h += `<details class="panel" style="margin-bottom:16px"><summary class="panel-title" style="cursor:pointer"><span class="dd-flecha">▸</span> 🐣 Nacidos y muertes de terneros por rodeo · ${fn(mortResDash320_.tot.nacMuertos)} nacidos muertos · ${fn(mortResDash320_.tot.depred)} por depredación · ${fn(mortResDash320_.tot.otras)} otras causas</summary>
+      ${htmlCuadroMortTerneros_(mortResDash320_)}
+    </details>`;
   }
 
   return h;
@@ -4705,10 +4836,19 @@ window.evReabrirParicion302_ = async function(a) {
   S.dashboard = null; S._resultCria = null;
   render();
 };
+// v320 -- el combo de Actividad está en las tres pantallas (Cría, Recría y Terminación):
+// cambiar de actividad abre la pantalla de esa actividad, con sus rodeos y su campaña.
+function ciIrActividad320_(act) {
+  S._ciAbiertos = {};
+  if (act === 'recria') return goto('recria_dashboard_costos');
+  if (act === 'engorde') return goto('engorde_costos');
+  S._ciAct = 'cria';
+  return goto('dashboard_costos');
+}
 function buildCostosInsumos301_(p) {
   const moneda = p.moneda;
   const tipo = S._ciTipo || 'Alimentación';
-  const act = p.actFija || S._ciAct || 'cria'; // v310 -- desde Recría la actividad es fija
+  const act = p.actFija || 'cria'; // v320 -- cada actividad abre su propia pantalla (combo → ciIrActividad320_)
   const ver = S._ciVer || 'producto';
   const ab = S._ciAbiertos || (S._ciAbiertos = {});
   const filas = ciDatos_(Object.assign({}, p, { tipo, act }));
@@ -4722,15 +4862,14 @@ function buildCostosInsumos301_(p) {
       <div style="display:flex;gap:6px">
         ${['Alimentación', 'Veterinaria'].map(t => `<button class="radio-pill${tipo === t ? ' selected' : ''}" onclick="S._ciTipo='${t}';S._ciAbiertos={};render()">${t === 'Alimentación' ? '🌿' : '💉'} ${t}</button>`).join('')}
       </div>
-      ${p.actFija ? `<div style="font-size:13px;font-weight:600;margin-left:12px">Actividad: ${nomAct}</div>` : `<div style="display:flex;align-items:center;gap:6px;margin-left:12px">
+      <div style="display:flex;align-items:center;gap:6px;margin-left:12px">
         <label style="font-size:13px;font-weight:600">Actividad:</label>
-        <select style="font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)" onchange="S._ciAct=this.value;S._ciAbiertos={};render()">
+        <select style="font-size:13px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)" onchange="ciIrActividad320_(this.value)">
           ${[['cria', 'Cría'], ['recria', 'Recría'], ['engorde', 'Terminación']].map(([k, l]) => `<option value="${k}" ${k === act ? 'selected' : ''}>${l}</option>`).join('')}
         </select>
-      </div>`}
+      </div>
       <button class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="exportarCostosInsumos301_()">📥 Excel</button>
     </div>
-    ${act !== 'cria' && !p.actFija ? `<div style="font-size:11px;color:var(--text3);margin-top:6px">Recría y Terminación: el total puede diferir del dashboard de esa actividad hasta que los revisemos (ese dashboard tiene su propio criterio de rodeos por campaña).</div>` : ''}
   </div>`;
   // Totales por tipo
   const porTipo = {};
@@ -7253,6 +7392,7 @@ const CAUSAS_MORT_ = [
   'Accidente',
   'Débil / madre flaca',
   'Bichera',
+  'Empaste', // v320 -- adultos (vacas empastadas)
   'Sin causa / sin dato',
 ];
 
@@ -7339,7 +7479,7 @@ async function exportarPerdidasReproductivasExcel_() {
       cab: Number(m.cantidad) || 1, obs: m.observacion || '', causaReg: m.causa || '',
     }));
     det.forEach(d => {
-      d.causa = (d.causaReg && CAUSAS_MORT_.includes(d.causaReg)) ? d.causaReg : clasificarCausaMortandad_(d.obs);
+      d.causa = causaMortandad_({ causa: d.causaReg, observacion: d.obs }); // v320 -- también lee "CAUSA: …" de la nota
       const t = norm_(d.obs);
       const notas = [];
       if (d.causa === 'Sin causa / sin dato' && /^[a-z]?\d{2,}[a-z0-9-]*$/.test(t) && t.length <= 16) notas.push('Solo caravana');
@@ -9302,7 +9442,7 @@ function buildRecriaDashboard() {
     if (rodeosRecCampanaSet.has(String(m.rodeo_origen_id))) stockPorRodeoCampanaRec[String(m.rodeo_origen_id)] = (stockPorRodeoCampanaRec[String(m.rodeo_origen_id)]||0) - cant;
   });
   ventasCampanaRec.forEach(v => { stockPorRodeoCampanaRec[String(v.rodeo_id)] = (stockPorRodeoCampanaRec[String(v.rodeo_id)]||0) - (Number(v.cant_animales)||0); });
-  mortandadCampanaRec.forEach(m => { stockPorRodeoCampanaRec[String(m.rodeo_id)] = (stockPorRodeoCampanaRec[String(m.rodeo_id)]||0) - (Number(m.cantidad)||1); });
+  mortandadCampanaRec.forEach(m => { if (esMortandadPorParicion_(m)) return; stockPorRodeoCampanaRec[String(m.rodeo_id)] = (stockPorRodeoCampanaRec[String(m.rodeo_id)]||0) - (Number(m.cantidad)||1); });
 
   const eiCabRecriaCampana = Array.from(rodeosRecCampanaSet).reduce((s,rid) => s + (eiStockPorRodeoRec[rid]||0), 0);
   const efCabRecriaCampanaReal = Array.from(rodeosRecCampanaSet).reduce((s,rid) => s + Math.max(0, stockPorRodeoCampanaRec[rid]||0), 0);
@@ -10076,6 +10216,7 @@ function buildRecriaDashboard() {
   const costoKgRc311 = kgProdRc311 > 0 ? costoProdRc311 / kgProdRc311 : null;
   const margenKgRc311 = kgProdRc311 > 0 ? margenCampanaRec / kgProdRc311 : null;
   const cabPromRc311 = (efCab310 + eiCab310) / 2;
+  try { S._kgProd320 = S._kgProd320 || {}; S._kgProd320['recria|' + (campSelecCampanaObjRec ? campSelecCampanaObjRec.nombre : '') + '|' + corteRecria] = kgProdRc311; } catch (e) {} // v320 -- para Costos del Margen Bruto
   const kgHaRc311 = haRecria > 0 ? kgProdRc311 / haRecria : null;
   // v310 -- margen por ha de la CAMPAÑA elegida y en la moneda elegida (antes usaba el margen histórico en $)
   const margenPorHaRc310 = haRecria > 0 ? margenCampanaRec / haRecria : null;
@@ -12732,7 +12873,7 @@ function buildDetallesHaciendaTm314_(d) {
       </tbody></table></div></details>`;
   }
   // Cesión interna
-  if (cesionesInternas.length && d.totalCesionInterna > 0) {
+  if (false && cesionesInternas.length && d.totalCesionInterna > 0) { // v320 -- fuera del Dashboard
     h += `<details class="panel dash-det" ${dashDetAttrs_('tm-cesint')}>
       <summary class="panel-title"><span><span class="dd-flecha">▸</span>🔄 Cesión interna entre corrales · ${fn(cesionesInternas.length)} · ${fnMoneda_(d.totalCesionInterna, moneda)}</span></summary>
       <div style="font-size:12px;color:var(--text3);margin:2px 0 8px">Está en Ingresos y en Egresos por el mismo monto: no cambia el margen.</div>
@@ -13024,8 +13165,7 @@ function buildEngordeDashboard_(rodeosEng, fm) {
   // Se suma a los dos lados por igual — no cambia el margen (se cancela sola
   // más abajo, sumándola también a totalEgresos), pero ahora aparece explícita
   // en vez de estar oculta.
-  totalIngresos += totalCesionInterna;
-  totalIngresosARS += totalCesionInternaARS;
+  // v320 -- la cesión entre corrales ya NO entra en el Dashboard (solo en el análisis de corrales)
   // Egresos legacy (sin Traslado real) + Traslados reales (incluye los nuevos generados
   // por el formulario de Cesiones Recría→Terminación, y los traslados directos legacy)
   // — cotización DEL DÍA DE CADA CESIÓN, no la del corte.
@@ -13138,10 +13278,10 @@ function buildEngordeDashboard_(rodeosEng, fm) {
     String(s.periodo).slice(0,7) <= fechaHastaSueldosEng_.slice(0,7)
   ); // v275
 
-  const totalEgresos = totalSaldoIni + totalCesiones + totalCesionInterna + totalCompras + totalAlim + totalVeter + totalOtros + totalSueldosEng + totalSueldosEng_hv;
+  const totalEgresos = totalSaldoIni + totalCesiones + totalCompras + totalAlim + totalVeter + totalOtros + totalSueldosEng + totalSueldosEng_hv;
   const margen = totalIngresos - totalEgresos;
   // Versión SIEMPRE EN ARS, para S._resultEng.
-  const totalEgresosARS = totalSaldoIniARS + totalCesionesARS + totalCesionInternaARS + totalComprasARS + totalAlimARS + totalVeterARS + totalOtrosARS + totalSueldosEngARS + totalSueldosEngARS_hv;
+  const totalEgresosARS = totalSaldoIniARS + totalCesionesARS + totalComprasARS + totalAlimARS + totalVeterARS + totalOtrosARS + totalSueldosEngARS + totalSueldosEngARS_hv;
   const margenARS = totalIngresosARS - totalEgresosARS;
 
   // ── Totales SIEMPRE EN U$S, convertidos POR TRANSACCIÓN — mismo motivo que
@@ -13172,7 +13312,7 @@ function buildEngordeDashboard_(rodeosEng, fm) {
     }
     return s + convertirAMoneda_(importeARS, m.fecha, 'USD');
   },0);
-  const totalIngresosUSD = totalVentasUSD + stockValEngUSD + totalCesionInternaUSD;
+  const totalIngresosUSD = totalVentasUSD + stockValEngUSD;
   const totalSaldoIniUSD = saldosIni.reduce((s,m)=>s+convertirAMoneda_(valorMovimientoEntrada_(m).total, m.fecha, 'USD'),0);
   const totalCesionesUSD = cesionesRec.reduce((s,e)=>{
     const cantE = Number(e.cant_animales)||0;
@@ -13214,7 +13354,7 @@ function buildEngordeDashboard_(rodeosEng, fm) {
     String(s.periodo).slice(0,7) >= fechaDesdeSueldosEng_.slice(0,7) &&
     String(s.periodo).slice(0,7) <= fechaHastaSueldosEng_.slice(0,7)
   , 'USD'); // v275
-  const totalEgresosUSD = totalSaldoIniUSD + totalCesionesUSD + totalCesionInternaUSD + totalComprasUSD + totalAlimUSD + totalVeterUSD + totalOtrosUSD + totalSueldosEngUSD + totalSueldosEngUSD_hv;
+  const totalEgresosUSD = totalSaldoIniUSD + totalCesionesUSD + totalComprasUSD + totalAlimUSD + totalVeterUSD + totalOtrosUSD + totalSueldosEngUSD + totalSueldosEngUSD_hv;
   const margenUSD = totalIngresosUSD - totalEgresosUSD;
 
   // Cabezas de EI y EF — AHORA por campaña recursiva (EI = EF de la campaña
@@ -13269,7 +13409,7 @@ function buildEngordeDashboard_(rodeosEng, fm) {
           <div><div style="font-weight:600">📦 Existencia Final (EF)</div><div style="font-size:11px;color:var(--text3)">${stockDetalleRows.length} corrales · ${fn(stockDetalleRows.reduce((a,r)=>a+r.stock,0))} cab. · ver detalle ▾</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--green)">${fnMoneda_(stockValEng, moneda)}</div>
         </div>
-        ${totalCesionInterna>0?`        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('tm-cesint')" title="Ver el detalle">
+        ${false&&totalCesionInterna>0?`        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('tm-cesint')" title="Ver el detalle">
           <div><div style="font-weight:600">🔄 Cesión interna (entre corrales propios)</div><div style="font-size:11px;color:var(--text3)">${cesionesInternas.length} traslados — se cancela con el mismo monto en Egresos · ver detalle ▾</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--green)">${fnMoneda_(totalCesionInterna,moneda)}</div>
         </div>`:''}
@@ -13291,7 +13431,7 @@ function buildEngordeDashboard_(rodeosEng, fm) {
           <div><div style="font-weight:600">🔄 Cesiones de Recría</div><div style="font-size:11px;color:var(--text3)">${cesionesRec.length + cesionesRecTrasla.length} cesiones desde Recría · ver detalle ▾</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--clay)">${fnMoneda_(totalCesiones,moneda)}</div>
         </div>
-        ${totalCesionInterna>0?`        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('tm-cesint')" title="Ver el detalle">
+        ${false&&totalCesionInterna>0?`        <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--border)" class="dash-linea" onclick="dashAbrirDetalle_('tm-cesint')" title="Ver el detalle">
           <div><div style="font-weight:600">🔄 Cesión interna recibida (de otro corral propio)</div><div style="font-size:11px;color:var(--text3)">mismo monto que "Cesión interna" de Ingresos · ver detalle ▾</div></div>
           <div style="font-size:18px;font-weight:700;color:var(--clay)">${fnMoneda_(totalCesionInterna,moneda)}</div>
         </div>`:''}
@@ -13351,6 +13491,7 @@ function buildEngordeDashboard_(rodeosEng, fm) {
   const kgProdTm = kgTm.ventas + kgTm.ef - kgTm.ei - kgTm.cesRec - kgTm.compras;
   const costoProdTm = totalAlim + totalVeter + totalSueldosEng + totalSueldosEng_hv;
   const cabPromTm = (stockDetalleRows.reduce((a, r) => a + r.stock, 0) + eiCabEng) / 2;
+  try { if (!campSelecField) { S._kgProd320 = S._kgProd320 || {}; S._kgProd320['terminacion|' + campSelec + '|' + corteEng] = kgProdTm; } } catch (e) {} // v320
   h += `<div class="panel">
     <div class="panel-title">📊 Producción de la campaña ${campSelec}${campoLabel}</div>
     <div class="kpi-grid">
@@ -15752,7 +15893,9 @@ function calcMargenCriaCampana_(campanaId, corte) {
   const campSelecObj = campanasCat.find(c => String(c.campana_id) === String(campanaId));
   const esCampanaActivaCria = !!(campSelecObj && (campSelecObj.activa===true || String(campSelecObj.activa).toUpperCase()==='TRUE'));
   const rodeos = (S.catalogs && S.catalogs.rodeos) || [];
-  const productos = S.cache.productos || [];
+  // v320 -- S.cache.productos puede no estar cargado todavía al abrir el Margen
+  // Bruto: sin categoría, toda la Veterinaria caía en Alimentación. Se usa el catálogo.
+  const productos = ((S.cache.productos && S.cache.productos.length) ? S.cache.productos : ((S.catalogs && S.catalogs.productos) || []));
   const pesadas = (S.cache.pesadas || []).filter(p => (p.fecha||'') <= corteCria);
   const rodeosPorId = Object.fromEntries(rodeos.map(r=>[String(r.rodeo_id),r]));
   const rodeosCria = rodeos.filter(r => normAct_(r.actividad)==='cria');
@@ -15800,7 +15943,7 @@ function calcMargenCriaCampana_(campanaId, corte) {
     }
   });
   ventas.forEach(v => { stockPorRodeo[String(v.rodeo_id)] = (stockPorRodeo[String(v.rodeo_id)]||0) - (Number(v.cant_animales)||0); });
-  mortandadCria.forEach(m => { stockPorRodeo[String(m.rodeo_id)] = (stockPorRodeo[String(m.rodeo_id)]||0) - (Number(m.cantidad)||1); });
+  mortandadCria.forEach(m => { if (esMortandadPorParicion_(m)) return; stockPorRodeo[String(m.rodeo_id)] = (stockPorRodeo[String(m.rodeo_id)]||0) - (Number(m.cantidad)||1); });
 
   const fechaValoracionCampSelec = !esCampanaActivaCria && campSelecObj && campSelecObj.fecha_fin ? campSelecObj.fecha_fin : corteCria;
   let stockValCriaARS = 0;
@@ -15825,7 +15968,7 @@ function calcMargenCriaCampana_(campanaId, corte) {
   const efCabCria = stockDetalleRows.reduce((s,r) => s+(Number(r.stock)||0), 0);
   const clasCria = clasificarTrasladosActividad_(rodeosCriaIds, movs);
   const ventasCabCria = ventasCria.reduce((s,v) => s + (Number(v.cant_animales)||0), 0);
-  const mortCabCria = mortandadCria.filter(m => rodeosCriaIds.has(String(m.rodeo_id))).reduce((s,m) => s + (Number(m.cantidad)||1), 0);
+  const mortCabCria = mortandadCria.filter(m => rodeosCriaIds.has(String(m.rodeo_id)) && !esMortandadPorParicion_(m)).reduce((s,m) => s + (Number(m.cantidad)||1), 0);
   const fechaDesdeSueldosCria = campSelecObj && campSelecObj.fecha_inicio ? campSelecObj.fecha_inicio : '0000-01-01';
 
   function calcEnMoneda(moneda) {
@@ -15904,6 +16047,7 @@ function calcMargenCriaCampana_(campanaId, corte) {
 
   return {
     ing: ars.ing, eg: ars.eg, margen: ars.margen, ingUSD: usd.ing, egUSD: usd.eg, margenUSD: usd.margen,
+    usd: usd, // v320 -- detalle en U$S (transferencias internas del consolidado)
     ingVentas: ars.ingVentas, ingCesiones: ars.ingCesiones, ef: ars.ef,
     ei: ars.ei, compras: ars.compras, reposicionVientres: ars.reposicionVientres, egAlim: ars.egAlim, egVet: ars.egVet, egSueldos: ars.egSueldos, egHonVet: ars.egHonVet,
     cantVentas: ventasCria.length,
@@ -15960,7 +16104,7 @@ function calcMargenRecriaCampana_(campanaId, corte) {
     if (rodeosRecSet.has(String(m.rodeo_origen_id))) stockPorRodeo[String(m.rodeo_origen_id)] = (stockPorRodeo[String(m.rodeo_origen_id)]||0) - cant;
   });
   ventasCampana.forEach(v => { stockPorRodeo[String(v.rodeo_id)] = (stockPorRodeo[String(v.rodeo_id)]||0) - (Number(v.cant_animales)||0); });
-  mortandadCampana.forEach(m => { stockPorRodeo[String(m.rodeo_id)] = (stockPorRodeo[String(m.rodeo_id)]||0) - (Number(m.cantidad)||1); });
+  mortandadCampana.forEach(m => { if (esMortandadPorParicion_(m)) return; stockPorRodeo[String(m.rodeo_id)] = (stockPorRodeo[String(m.rodeo_id)]||0) - (Number(m.cantidad)||1); });
 
   const fechaValorEF = !esCampanaActivaRecria && campSelecObj && campSelecObj.fecha_fin ? campSelecObj.fecha_fin : corteRecria;
   const campAnteriorObj = campanaAnteriorA_(campanaId);
@@ -16094,6 +16238,7 @@ function calcMargenRecriaCampana_(campanaId, corte) {
 
   return {
     ing: ars.ing, eg: ars.eg, margen: ars.margen, ingUSD: usd.ing, egUSD: usd.eg, margenUSD: usd.margen,
+    usd: usd, // v320
     ingVentas: ars.ingVentas, ingCesEng: ars.ingCesEng, ingReposicionACria: ars.ingReposicionACria, ef: ars.ef,
     ei: ars.ei, egCesionCria: ars.egCesionCria, egCompraExt: ars.egCompraExt, egAlim: ars.egAlim, egVet: ars.egVet, egSueldos: ars.egSueldos, egHonVet: ars.egHonVet,
     eiCab: eiCab, efCab: efCab, nacCab: 0, nacImp: 0,
@@ -16210,7 +16355,8 @@ function calcMargenTerminacionCampana_(campanaId, corte) {
       }
       return s + convertirAMoneda_(importeARS, m.fecha, moneda);
     },0);
-    totalIngresos += totalCesionInterna;
+    // v320 -- regla de Crist: las cesiones ENTRE CORRALES de Terminación solo van en el
+    // análisis de corrales, NO en el margen de Terminación ni en el consolidado.
 
     const totalCesiones = cesionesRec.reduce((s,e)=>{
       const cantE = Number(e.cant_animales)||0;
@@ -16254,7 +16400,7 @@ function calcMargenTerminacionCampana_(campanaId, corte) {
       String(s.periodo).slice(0,7) <= fechaHastaSueldosEng.slice(0,7)
     , moneda); // v275
 
-    const totalEgresos = totalSaldoIni + totalCesiones + totalCesionInterna + totalCompras + totalAlim + totalVeter + totalOtros + totalSueldosEng + totalSueldosEng_hv;
+    const totalEgresos = totalSaldoIni + totalCesiones + totalCompras + totalAlim + totalVeter + totalOtros + totalSueldosEng + totalSueldosEng_hv;
     return { ing: totalIngresos, eg: totalEgresos, margen: totalIngresos - totalEgresos, ingVentas: totalVentas, ef: stockValEng, ei: totalSaldoIni, egCesiones: totalCesiones, egCompras: totalCompras, egAlim: totalAlim, egVet: totalVeter, egOtros: totalOtros, egSueldos: totalSueldosEng, egHonVet: totalSueldosEng_hv };
   }
 
@@ -16263,6 +16409,7 @@ function calcMargenTerminacionCampana_(campanaId, corte) {
 
   return {
     ing: ars.ing, eg: ars.eg, margen: ars.margen, ingUSD: usd.ing, egUSD: usd.eg, margenUSD: usd.margen,
+    usd: usd, // v320
     ingVentas: ars.ingVentas, ef: ars.ef,
     ei: ars.ei, egCesiones: ars.egCesiones, egCompras: ars.egCompras,
     egAlim: ars.egAlim, egVet: ars.egVet, egOtros: ars.egOtros, egSueldos: ars.egSueldos, egHonVet: ars.egHonVet,
@@ -16520,9 +16667,13 @@ function mbControlDatos_(campanaId, corte) {
   camposConSueldo.forEach(cid => {
     const faltan = meses.filter(k => !enRango.some(s => String(s.campo_id) === cid && String(s.periodo || '').slice(0, 7) === k));
     const nombreC = (((S.catalogs && S.catalogs.campos) || []).find(c => String(c.campo_id) === cid) || {}).nombre || ('campo ' + cid);
-    const cerrados = faltan.filter(k => k < today().slice(0, 7)), enCurso = faltan.filter(k => k >= today().slice(0, 7));
+    // v320 -- el sueldo de un mes se paga a fin de mes: no se avisa hasta el día 5 del mes siguiente
+    const hoy320 = today(); let [yy320, mm320] = hoy320.slice(0, 7).split('-').map(Number);
+    if (Number(hoy320.slice(8, 10)) <= 5) { mm320--; if (mm320 < 1) { mm320 = 12; yy320--; } }
+    const mesExigible320 = yy320 + '-' + String(mm320).padStart(2, '0');
+    const cerrados = faltan.filter(k => k < mesExigible320), enCurso = faltan.filter(k => k >= mesExigible320);
     if (cerrados.length) fila(sSue, 'rojo', cerrados[0] + '-01', 'Sueldos faltantes', nombreC, 'Sin sueldos cargados en: ' + cerrados.map(mbMesNombre_).join(', ') + '.');
-    if (enCurso.length) fila(sSue, 'amarillo', enCurso[0] + '-01', 'Sueldos del mes en curso', nombreC, 'Todavía sin cargar: ' + enCurso.map(mbMesNombre_).join(', ') + ' (el margen llega hasta ese mes).');
+    if (enCurso.length) sSue.notas.push(nombreC + ': ' + enCurso.map(mbMesNombre_).join(', ') + ' todavía sin cargar (se paga a fin de mes; avisa desde el día 5 del mes siguiente).');
   });
   // v275 -- Honorarios veterinarios: aviso por campo sin ninguna factura en la campaña
   const honEnRango = honorariosGetAll_().filter(s => String(s.periodo || '').slice(0, 7) >= mesDesde && String(s.periodo || '').slice(0, 7) <= mesHasta);
@@ -16703,7 +16854,11 @@ function buildMargenBruto() {
     </div>
   </div>`;
 
-  if (!S.cache.movimientos||!S.cache.ventas) {
+  // v320 -- esperar TODO lo que usa el cálculo: antes se dibujaba con productos y
+  // "Está bien así" sin cargar (Veterinaria de Cría caía en Alimentación y el
+  // aviso decía 24 en vez de 4 hasta que se volvía a entrar).
+  const _mbFaltan = ['movimientos','ventas','productos','fielddata_importados','compras_insumos','consumos_insumos','pariciones','sueldos','mortandad','abortos','campanas'].filter(k => !S.cache[k]);
+  if (_mbFaltan.length && !S._mbCargaIntentada) {
     h += '<div class="empty-state"><span class="ico">◌</span><div class="msg">Cargando datos…</div></div>';
     return h;
   }
@@ -16749,6 +16904,39 @@ function buildMargenBruto() {
   const ingTotalUSD = (rCria.ingUSD||0)+(rRec.ingUSD||0)+(rEng.ingUSD||0);
   const egTotalUSD  = (rCria.egUSD||0)+(rRec.egUSD||0)+(rEng.egUSD||0);
   const marTotalUSD = (rCria.margenUSD||0)+(rRec.margenUSD||0)+(rEng.margenUSD||0);
+  // v320 -- TRANSFERENCIAS INTERNAS entre actividades (Crist, 06/12/2026): una
+  // cesión es ingreso de la que manda y egreso de la que recibe, así que en el
+  // consolidado se cancela. Cada actividad la sigue mostrando; el total
+  // consolidado la resta a la vista (fila "− Transferencias internas").
+  // Las cesiones ENTRE CORRALES de Terminación ya no entran en ningún margen.
+  const _u320 = d => (d && d.usd) || {};
+  const internasARS = (rCria.detalle.ingCesiones||0) + (rRec.detalle.ingCesEng||0) + (rRec.detalle.ingReposicionACria||0);
+  const internasUSD = (_u320(rCria.detalle).ingCesiones||0) + (_u320(rRec.detalle).ingCesEng||0) + (_u320(rRec.detalle).ingReposicionACria||0);
+  const ingCons = ingTotal - internasARS, egCons = egTotal - internasARS;
+  const ingConsUSD = ingTotalUSD - internasUSD, egConsUSD = egTotalUSD - internasUSD;
+  // % de margen en la moneda que se está mirando (en U$S cada importe va a su dólar)
+  const pctMB320_ = (mARS, iARS, mUSD, iUSD) => moneda==='USD' ? (iUSD>0 ? mUSD/iUSD*100 : 0) : (iARS>0 ? mARS/iARS*100 : 0);
+  const margenPctCons = pctMB320_(marTotal, ingCons, marTotalUSD, ingConsUSD);
+  const notaUSD320_ = moneda==='USD' ? `<div style="font-size:11px;color:var(--text3);margin-top:6px">💵 Cada importe está convertido al dólar de SU fecha (ventas, compras, consumos y sueldos al de su día; la EI al del inicio de la campaña; la EF al de la fecha de corte). Por eso el % de margen en U$S es distinto del de pesos.</div>` : '';
+  // Tabla de resultado por actividad + transferencias internas + consolidado (Reporte y Resultado económico)
+  function tablaActs320_(lista, conPctTotal) {
+    let t = `<table class="dt"><thead><tr><th>Actividad</th><th class="tc">Ingresos</th><th class="tc">Egresos</th><th class="tc">Utilidad</th><th class="tc">${conPctTotal?'% del total':'% Margen'}</th></tr></thead><tbody>`;
+    lista.forEach((a,i) => {
+      const colorA = a.margen>=0?'var(--green-text)':'var(--red-text)';
+      const pctA = conPctTotal ? (marTotal!==0?(a.margen/Math.abs(marTotal)*100).toFixed(1)+'%':'—') : pctMB320_(a.margen,a.ing,a.margenUSD,a.ingUSD).toFixed(1)+'%';
+      t += `<tr><td style="font-weight:600">${conPctTotal?(['🥇','🥈','🥉'][i]||'')+' ':''}${a.emoji} ${a.nombre}</td>
+        <td class="tc">${fmMBTotal(a.ing,a.ingUSD)}</td><td class="tc">${fmMBTotal(a.eg,a.egUSD)}</td>
+        <td class="tc" style="font-weight:700;color:${colorA}">${a.margen>=0?'':'-'}${fmMBTotal(Math.abs(a.margen),Math.abs(a.margenUSD))}</td>
+        <td class="tc" style="color:${colorA}">${pctA}</td></tr>`;
+    });
+    t += `<tr style="color:var(--text2)"><td>Suma de las actividades</td><td class="tc">${fmMBTotal(ingTotal,ingTotalUSD)}</td><td class="tc">${fmMBTotal(egTotal,egTotalUSD)}</td><td class="tc">${fmMBTotal(marTotal,marTotalUSD)}</td><td></td></tr>
+      <tr style="color:var(--text2)"><td>− Transferencias internas <span style="font-size:11px">(cesiones y reposición entre actividades)</span></td><td class="tc">−${fmMBTotal(internasARS,internasUSD)}</td><td class="tc">−${fmMBTotal(internasARS,internasUSD)}</td><td class="tc">—</td><td></td></tr>
+      <tr style="background:var(--bg2);font-weight:800"><td>Total consolidado</td><td class="tc">${fmMBTotal(ingCons,ingConsUSD)}</td><td class="tc">${fmMBTotal(egCons,egConsUSD)}</td>
+        <td class="tc" style="color:${mc}">${marTotal>=0?'':'-'}${fmMBTotal(Math.abs(marTotal),Math.abs(marTotalUSD))}</td><td class="tc" style="color:${mc}">${conPctTotal?'100%':margenPctCons.toFixed(1)+'%'}</td></tr>
+    </tbody></table>
+    <div style="font-size:11px;color:var(--text3);margin-top:6px">Lo que una actividad le cede a otra es ingreso de una y egreso de la otra: en el consolidado se cancela y no cambia la utilidad. Cada actividad lo sigue mostrando en su detalle.${conPctTotal?'':' % de margen del consolidado = utilidad / ingresos consolidados.'}</div>${notaUSD320_}`;
+    return t;
+  }
   // Formateador para los totales/subtotales principales: en modo U$S usa el
   // valor YA CONVERTIDO por transacción (vUSD) directo, sin volver a convertir
   // — a diferencia de fmMB(), que asume que el valor que recibe está en ARS y
@@ -16786,7 +16974,8 @@ function buildMargenBruto() {
   // estuviera elegida arriba — afectaba a las 3 pestañas por igual, porque
   // mortCria/mortRec/mortEng/mortTot/abortCria/abortRec/abortTot se calculan
   // acá una sola vez y las comparten las tres.
-  const mortandad = (S.cache.mortandad||[]).filter(m => filtroCampanaMB_(m.fecha, m.campana_id));
+  const mortandad = (S.cache.mortandad||[]).filter(m => filtroCampanaMB_(m.fecha, m.campana_id) && !esMortandadPorParicion_(m)); // v320 -- nacido muerto no es una muerte
+  const mortResMB320_ = mortandadCriaCampana_(campSelecMB, corteGlobal);
   const abortos   = (S.cache.abortos||[]).filter(a => filtroCampanaMB_(a.fecha, a.campana_id));
   const rodeosAll = (S.catalogs&&S.catalogs.rodeos)||[];
   const rodeosRec = new Set(((S.resumenRecria&&S.resumenRecria.rodeos)||[]).map(r=>String(r.rodeo_id)));
@@ -16823,7 +17012,7 @@ function buildMargenBruto() {
       { nombre: 'Recría',      ing: rRec.ing,  eg: rRec.eg,  margen: rRec.margen,  ingUSD: rRec.ingUSD, egUSD: rRec.egUSD, margenUSD: rRec.margenUSD, color: 'var(--gold)',  colorHex: getComputedStyle(document.documentElement).getPropertyValue('--gold').trim()||'#b8860b', emoji: '🌱' },
       { nombre: 'Terminación', ing: rEng.ing,  eg: rEng.eg,  margen: rEng.margen,  ingUSD: rEng.ingUSD, egUSD: rEng.egUSD, margenUSD: rEng.margenUSD, color: 'var(--clay)',  colorHex: getComputedStyle(document.documentElement).getPropertyValue('--clay').trim()||'#a8512f', emoji: '🏭' },
     ];
-    const margenPct = ingTotal>0 ? (marTotal/ingTotal*100) : 0;
+    const margenPct = margenPctCons; // v320 -- sobre ingresos consolidados y en la moneda elegida
     const uidCh = 'ch'+Math.random().toString(36).slice(2,8);
 
     // ── Gráfico de barras: Utilidad por actividad (flat, sin sombras) ──────
@@ -16935,11 +17124,13 @@ function buildMargenBruto() {
     h += `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:20px">
       <div class="panel" style="margin-bottom:0;text-align:center;padding:18px 12px">
         <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text3);letter-spacing:.04em">Ingresos totales</div>
-        <div style="font-size:22px;font-weight:800;color:var(--green-text);margin-top:6px">${fmMBTotal(ingTotal,ingTotalUSD)}</div>
+        <div style="font-size:22px;font-weight:800;color:var(--green-text);margin-top:6px">${fmMBTotal(ingCons,ingConsUSD)}</div>
+        <div style="font-size:10px;color:var(--text3);margin-top:2px">sin transferencias internas</div>
       </div>
       <div class="panel" style="margin-bottom:0;text-align:center;padding:18px 12px">
         <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text3);letter-spacing:.04em">Egresos totales</div>
-        <div style="font-size:22px;font-weight:800;color:var(--clay-text);margin-top:6px">${fmMBTotal(egTotal,egTotalUSD)}</div>
+        <div style="font-size:22px;font-weight:800;color:var(--clay-text);margin-top:6px">${fmMBTotal(egCons,egConsUSD)}</div>
+        <div style="font-size:10px;color:var(--text3);margin-top:2px">sin transferencias internas</div>
       </div>
       <div class="panel" style="margin-bottom:0;text-align:center;padding:18px 12px;background:${mb2};border:2px solid ${mc}">
         <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:${mc};letter-spacing:.04em">Utilidad total</div>
@@ -16955,7 +17146,7 @@ function buildMargenBruto() {
       h += `<div class="panel" style="margin-bottom:20px;display:flex;justify-content:space-between;align-items:center;background:var(--gold-bg)">
         <div>
           <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--gold-text);letter-spacing:.04em">🏭 Conversión alimenticia — Terminación (promedio ponderado, todos los corrales)</div>
-          <div style="font-size:11px;color:var(--text3);margin-top:2px">${costoKgMSTermPonderado?fmMB(costoKgMSTermPonderado)+' por kg de materia seca':hayAlimSinMSTerm?'⚠ hay corrales con alimentos sin % MS cargado':''}</div>
+          <div style="font-size:11px;color:var(--text3);margin-top:2px">${costoKgMSTermPonderado?'Costo del alimento: '+fmMB(costoKgMSTermPonderado)+' por kg de materia seca · kg de MS consumidos por kg ganado →':hayAlimSinMSTerm?'⚠ hay corrales con alimentos sin % MS cargado':''}</div>
         </div>
         <div style="font-size:24px;font-weight:800;color:var(--gold)">${fn(convTermPonderada,1)} : 1</div>
       </div>`;
@@ -16963,26 +17154,7 @@ function buildMargenBruto() {
 
     h += `<div class="panel">
       <div class="panel-title">📋 Resumen por actividad</div>
-      <table class="dt"><thead><tr><th>Actividad</th><th class="tc">Ingresos</th><th class="tc">Egresos</th><th class="tc">Utilidad</th><th class="tc">% Margen</th></tr></thead><tbody>
-        ${acts.map(a=>{
-          const pctA = a.ing>0?(a.margen/a.ing*100):0;
-          const colorA = a.margen>=0?'var(--green-text)':'var(--red-text)';
-          return `<tr>
-            <td style="font-weight:600">${a.emoji} ${a.nombre}</td>
-            <td class="tc">${fmMBTotal(a.ing,a.ingUSD)}</td>
-            <td class="tc">${fmMBTotal(a.eg,a.egUSD)}</td>
-            <td class="tc" style="font-weight:700;color:${colorA}">${a.margen>=0?'':'-'}${fmMBTotal(Math.abs(a.margen),Math.abs(a.margenUSD))}</td>
-            <td class="tc" style="color:${colorA}">${pctA.toFixed(1)}%</td>
-          </tr>`;
-        }).join('')}
-        <tr style="background:var(--bg2);font-weight:800">
-          <td>Total consolidado</td>
-          <td class="tc">${fmMBTotal(ingTotal,ingTotalUSD)}</td>
-          <td class="tc">${fmMBTotal(egTotal,egTotalUSD)}</td>
-          <td class="tc" style="color:${mc}">${marTotal>=0?'':'-'}${fmMBTotal(Math.abs(marTotal),Math.abs(marTotalUSD))}</td>
-          <td class="tc" style="color:${mc}">${margenPct.toFixed(1)}%</td>
-        </tr>
-      </tbody></table>
+      ${tablaActs320_(acts, false)}
     </div>`;
 
     h += `<div style="display:grid;grid-template-columns:1.3fr 1fr;gap:16px;margin-bottom:20px;align-items:stretch">
@@ -17061,14 +17233,14 @@ function buildMargenBruto() {
         <div class="panel-title">💰 Existencia — importe</div>
         <table class="dt"><thead><tr><th></th><th class="tc">Cabezas</th><th class="tc">Importe</th></tr></thead><tbody>
           <tr><td style="font-weight:600">Existencia inicial (EI)</td><td class="tc">${fn(eiCabTotal)}</td><td class="tc">${fmMB(eiImpTotal)}</td></tr>
-          ${nacCabTotal>0?`<tr><td style="padding-left:16px;color:var(--text2)">+ Nacimientos del período</td><td class="tc">${fn(nacCabTotal)}</td><td class="tc">${nacImpTotal ? fmMB(nacImpTotal) : '<span style="color:var(--clay-text);font-size:11px">⚠ sin precio</span>'}</td></tr>`:''}
           <tr><td style="font-weight:600">Existencia final (EF)</td><td class="tc">${fn(efCabTotal)}</td><td class="tc">${fmMB(efImpTotal)}</td></tr>
           <tr style="background:var(--bg2);font-weight:800">
             <td>Variación</td>
             <td class="tc" style="color:${deltaColor}">${deltaCab>=0?'+':''}${fn(deltaCab)}</td>
-            <td class="tc" style="color:${deltaColor}">${deltaImp>=0?'+':''}${fmMB(Math.abs(deltaImp))}</td>
+            <td class="tc" style="color:${deltaColor}">${deltaImp>=0?'+':'−'}${fmMB(Math.abs(deltaImp))}</td>
           </tr>
         </tbody></table>
+        <div style="font-size:11px;color:var(--text3);margin-top:6px">La variación de importe junta nacimientos, compras, ventas, muertes, cesiones y el cambio de precio de la hacienda. El movimiento de cabezas está en la conciliación de abajo.</div>
       </div>
     </div>`;
 
@@ -17089,7 +17261,7 @@ function buildMargenBruto() {
 
 
     // ── INDICADORES PRODUCTIVOS Y SANITARIOS ───────────────────────────────
-    const pariciones = S.cache.pariciones || [];
+    const pariciones = (S.cache.pariciones || []).filter(p => filtroCampanaMB_(p.fecha, p.campana_id)); // v320 -- solo la campaña elegida
     const pariVivosTot = pariciones.reduce((s,p)=>s+(Number(p.nacidos_vivos)||0),0);
     const pariMuertosTot = pariciones.reduce((s,p)=>s+(Number(p.nacidos_muertos)||0),0);
 
@@ -17119,6 +17291,7 @@ function buildMargenBruto() {
         ${tarjetaInd_('✦','Pariciones (vivos)', fn(pariVivosTot), pariMuertosTot>0?`${fn(pariMuertosTot)} nacidos muertos`:'Sin nacidos muertos')}
         ${tarjetaInd_('💀','Mortandad', fn(mortTot)+' cab.',
             (mortTot>0?'Cría · Recría · Terminación':'Sin bajas registradas') +
+            (mortResMB320_.tot.nacMuertos?`<br><span style="font-size:10px;opacity:.8">+ ${fn(mortResMB320_.tot.nacMuertos)} nacidos muertos (aparte)</span>`:'') +
             `<br><span style="font-size:10px;opacity:.8">sobre Exist. Final: ${fn(efCabTotal)} cab.</span>`,
             mortTot>0?'var(--red-text)':'var(--green-text)')}
         ${tarjetaInd_('⊘','Abortos', fn(abortTot),
@@ -17141,13 +17314,15 @@ function buildMargenBruto() {
     let ventasCatRows = [];
     let stockCatRows = [];
     try {
-      const dataCat = calcStockHacienda_('2000-01-01', corteGlobal, null, false);
+      // v320 -- ventas SOLO de la campaña elegida (antes sumaba desde el 2000: 980 cab. contra 509 de la campaña)
+      const dataCat = calcStockHacienda_((campSelecObjMB && campSelecObjMB.fecha_inicio) || '2000-01-01', fechaStockGlobal_, null, false);
       // Los rodeos "X venta" (ej. "Vaca venta") son un bucket logístico para
       // hacienda ya apartada para la venta — se agrupan con su categoría base.
       const CATSKNOWN = ['Toro','Vaca','Vaquillona','Vaquillona proximo servicio','Vaquilloncita','Novillito','Ternero','Ternera','Novillo'];
       const mergedCat = {};
       Object.values(dataCat.filas).forEach(f => {
-        let key = f.categoria;
+        let key = String(f.categoria || '').trim();
+        key = key.charAt(0).toUpperCase() + key.slice(1); // v320 -- 'torito' → 'Torito'
         const low = key.toLowerCase();
         if (low.indexOf('venta') !== -1) {
           const base = low.replace(/venta/g,'').trim();
@@ -17221,13 +17396,14 @@ function buildMargenBruto() {
       : deltaCab<0
         ? `la existencia total de hacienda se redujo en ${fn(Math.abs(deltaCab))} cabezas (${deltaCabPct!==null?Math.abs(deltaCabPct).toFixed(1):'—'}%) respecto del inicio del período`
         : `la existencia total de hacienda se mantuvo estable respecto del inicio del período`;
+    const _mT = mortResMB320_.tot, _mM = mortResMB320_.muertes;
     const sanidadTxt = (mortTot>0||abortTot>0)
-      ? `En materia sanitaria se registraron ${mortTot>0?fn(mortTot)+' bajas por mortandad':''}${mortTot>0&&abortTot>0?' y ':''}${abortTot>0?fn(abortTot)+' abortos':''}, un punto a monitorear de cerca.`
+      ? `En materia sanitaria se registraron ${mortTot>0?fn(mortTot)+' muertes':''}${mortTot>0&&abortTot>0?' y ':''}${abortTot>0?fn(abortTot)+' abortos':''}${_mT.vivos?`. De los ${fn(_mT.vivos)} terneros nacidos vivos murieron ${fn(_mT.depred+_mT.otras)} (${(( _mT.depred+_mT.otras)/_mT.vivos*100).toFixed(1).replace('.',',')}%)${_mT.depred?`, ${fn(_mT.depred)} de ellos por depredación (puma y otros)`:''}, y hubo ${fn(_mT.nacMuertos)} nacidos muertos`:''}${_mM.vacas?`; murieron ${fn(_mM.vacas)} vacas de cría`:''}.`
       : `No se registraron pérdidas por mortandad ni abortos en el período, un resultado sanitario sólido.`;
     const gdpTxt = gdpPromRep!==null ? ` En Terminación, la ganancia diaria de peso promedio fue de ${fn(gdpPromRep,3)} kg/día.` : '';
 
     const bulletsAnalisis = [
-      `Al ${fd(corteGlobal)}, el resultado consolidado de Agroganadera Los Médanos arroja una utilidad ${marTotal>=0?'':'negativa '}de ${fmMBTotal(Math.abs(marTotal),Math.abs(marTotalUSD))} sobre ingresos totales de ${fmMBTotal(ingTotal,ingTotalUSD)}, equivalente a un margen del ${margenPct.toFixed(1)}% sobre ingresos.`,
+      `Al ${fd(corteGlobal)}, el resultado consolidado de Agroganadera Los Médanos arroja una utilidad ${marTotal>=0?'':'negativa '}de ${fmMBTotal(Math.abs(marTotal),Math.abs(marTotalUSD))} sobre ingresos totales de ${fmMBTotal(ingCons,ingConsUSD)} (sin transferencias internas), equivalente a un margen del ${margenPct.toFixed(1)}% sobre ingresos.`,
       `${mejorAct.emoji} ${mejorAct.nombre} fue la actividad más rentable del período con ${fmMBTotal(mejorAct.margen,mejorAct.margenUSD)}${peorAct.margen<0?`, mientras que ${peorAct.emoji} ${peorAct.nombre} cerró con un resultado negativo de ${fmMBTotal(Math.abs(peorAct.margen),Math.abs(peorAct.margenUSD))}`:''}.`,
       `En cuanto a la hacienda, ${tendenciaTxt}, con ${fn(pariVivosTot)} nacimientos vivos registrados en el período${pariMuertosTot>0?` (y ${fn(pariMuertosTot)} nacidos muertos)`:''}.`,
       sanidadTxt,
@@ -17264,19 +17440,22 @@ function buildMargenBruto() {
         <table class="dt"><tbody>
           <tr style="font-weight:600;background:var(--bg2)"><td colspan="2">🐄 Cría</td></tr>
           <tr><td style="padding-left:16px">Ventas (${rCria.detalle.cantVentas})</td><td class="tr">${fmMB(rCria.detalle.ingVentas)}</td></tr>
-          <tr><td style="padding-left:16px">Cesiones a Recría</td><td class="tr">${fmMB(rCria.detalle.ingCesiones)}</td></tr>
+          <tr><td style="padding-left:16px">Cesiones a Recría / Terminación</td><td class="tr">${fmMB(rCria.detalle.ingCesiones)}</td></tr>
           <tr><td style="padding-left:16px">Stock valorizado (EF)</td><td class="tr">${fmMB(rCria.detalle.ef)}</td></tr>
           <tr style="background:var(--green-bg)"><td><strong>Subtotal Cría</strong></td><td class="tr"><strong>${fmMBTotal(rCria.ing,rCria.ingUSD)}</strong></td></tr>
           <tr style="font-weight:600;background:var(--bg2)"><td colspan="2">🌱 Recría</td></tr>
           <tr><td style="padding-left:16px">Ventas</td><td class="tr">${fmMB(rRec.detalle.ingVentas)}</td></tr>
           <tr><td style="padding-left:16px">Cesiones a Terminación</td><td class="tr">${fmMB(rRec.detalle.ingCesEng)}</td></tr>
+          <tr><td style="padding-left:16px">Reposición de vientres a Cría</td><td class="tr">${fmMB(rRec.detalle.ingReposicionACria||0)}</td></tr>
           <tr><td style="padding-left:16px">Stock valorizado (EF)</td><td class="tr">${fmMB(rRec.detalle.ef)}</td></tr>
           <tr style="background:var(--green-bg)"><td><strong>Subtotal Recría</strong></td><td class="tr"><strong>${fmMBTotal(rRec.ing,rRec.ingUSD)}</strong></td></tr>
           <tr style="font-weight:600;background:var(--bg2)"><td colspan="2">🏭 Terminación</td></tr>
           <tr><td style="padding-left:16px">Ventas</td><td class="tr">${fmMB(rEng.detalle.ingVentas)}</td></tr>
           <tr><td style="padding-left:16px">Stock valorizado (EF)</td><td class="tr">${fmMB(rEng.detalle.ef)}</td></tr>
           <tr style="background:var(--green-bg)"><td><strong>Subtotal Terminación</strong></td><td class="tr"><strong>${fmMBTotal(rEng.ing,rEng.ingUSD)}</strong></td></tr>
-          <tr style="font-size:15px;background:var(--green-bg)"><td><strong>TOTAL INGRESOS</strong></td><td class="tr" style="color:var(--green)"><strong>${fmMBTotal(ingTotal,ingTotalUSD)}</strong></td></tr>
+          <tr style="background:var(--bg2)"><td>Suma de las actividades</td><td class="tr">${fmMBTotal(ingTotal,ingTotalUSD)}</td></tr>
+          <tr><td style="color:var(--text2)">− Transferencias internas</td><td class="tr" style="color:var(--text2)">−${fmMBTotal(internasARS,internasUSD)}</td></tr>
+          <tr style="font-size:15px;background:var(--green-bg)"><td><strong>TOTAL INGRESOS</strong></td><td class="tr" style="color:var(--green)"><strong>${fmMBTotal(ingCons,ingConsUSD)}</strong></td></tr>
         </tbody></table>
       </div>
       <div class="panel" style="margin-bottom:0">
@@ -17285,6 +17464,7 @@ function buildMargenBruto() {
           <tr style="font-weight:600;background:var(--bg2)"><td colspan="2">🐄 Cría</td></tr>
           <tr><td style="padding-left:16px">Stock inicial (EI)</td><td class="tr">${fmMB(rCria.detalle.ei)}</td></tr>
           <tr><td style="padding-left:16px">Compras hacienda</td><td class="tr">${fmMB(rCria.detalle.compras)}</td></tr>
+          <tr><td style="padding-left:16px">Reposición de vientres recibida de Recría</td><td class="tr">${fmMB(rCria.detalle.reposicionVientres||0)}</td></tr>
           <tr><td style="padding-left:16px">Alimentación</td><td class="tr">${fmMB(rCria.detalle.egAlim)}</td></tr>
           <tr><td style="padding-left:16px">Veterinaria</td><td class="tr">${fmMB(rCria.detalle.egVet)}</td></tr>
           <tr><td style="padding-left:16px">Sueldos</td><td class="tr">${fmMB(rCria.detalle.egSueldos)}</td></tr>
@@ -17303,13 +17483,14 @@ function buildMargenBruto() {
           <tr><td style="padding-left:16px">Stock inicial (EI)</td><td class="tr">${fmMB(rEng.detalle.ei)}</td></tr>
           <tr><td style="padding-left:16px">Cesión recibida de Recría</td><td class="tr">${fmMB(rEng.detalle.egCesiones)}</td></tr>
           <tr><td style="padding-left:16px">Compra de hacienda</td><td class="tr">${fmMB(rEng.detalle.egCompras)}</td></tr>
-          <tr><td style="padding-left:16px">Alimentación</td><td class="tr">${fmMB(rEng.detalle.egAlim)}</td></tr>
+          <tr><td style="padding-left:16px">Alimentación</td><td class="tr">${fmMB((rEng.detalle.egAlim||0)+(rEng.detalle.egOtros||0))}</td></tr>
           <tr><td style="padding-left:16px">Veterinaria</td><td class="tr">${fmMB(rEng.detalle.egVet)}</td></tr>
-          ${rEng.detalle.egOtros>0?`<tr><td style="padding-left:16px">Otros insumos</td><td class="tr">${fmMB(rEng.detalle.egOtros)}</td></tr>`:''}
           <tr><td style="padding-left:16px">Sueldos</td><td class="tr">${fmMB(rEng.detalle.egSueldos)}</td></tr>
           <tr><td style="padding-left:16px">Honorarios veterinarios</td><td class="tr">${fmMB(rEng.detalle.egHonVet||0)}</td></tr>
           <tr style="background:rgba(220,50,50,0.06)"><td><strong>Subtotal Terminación</strong></td><td class="tr"><strong>${fmMBTotal(rEng.eg,rEng.egUSD)}</strong></td></tr>
-          <tr style="font-size:15px;background:rgba(220,50,50,0.1)"><td><strong>TOTAL EGRESOS</strong></td><td class="tr" style="color:var(--red)"><strong>${fmMBTotal(egTotal,egTotalUSD)}</strong></td></tr>
+          <tr style="background:var(--bg2)"><td>Suma de las actividades</td><td class="tr">${fmMBTotal(egTotal,egTotalUSD)}</td></tr>
+          <tr><td style="color:var(--text2)">− Transferencias internas</td><td class="tr" style="color:var(--text2)">−${fmMBTotal(internasARS,internasUSD)}</td></tr>
+          <tr style="font-size:15px;background:rgba(220,50,50,0.1)"><td><strong>TOTAL EGRESOS</strong></td><td class="tr" style="color:var(--red)"><strong>${fmMBTotal(egCons,egConsUSD)}</strong></td></tr>
         </tbody></table>
       </div>
     </div>`;
@@ -17337,36 +17518,26 @@ function buildMargenBruto() {
     // buildVerificacionValuacion_() queda definida en el archivo por si hace
     // falta reactivarla puntualmente para auditar algo más adelante.
 
-    // Ranking
+    // Ranking (v320 -- con transferencias internas y total consolidado, igual que el Reporte)
     const acts = [
-      { n:'🐄 Cría', ing:rCria.ing, eg:rCria.eg, mar:rCria.margen, ingUSD:rCria.ingUSD, egUSD:rCria.egUSD, marUSD:rCria.margenUSD },
-      { n:'🌱 Recría', ing:rRec.ing, eg:rRec.eg, mar:rRec.margen, ingUSD:rRec.ingUSD, egUSD:rRec.egUSD, marUSD:rRec.margenUSD },
-      { n:'🏭 Terminación', ing:rEng.ing, eg:rEng.eg, mar:rEng.margen, ingUSD:rEng.ingUSD, egUSD:rEng.egUSD, marUSD:rEng.margenUSD },
-    ].sort((a,b)=>b.mar-a.mar);
+      { nombre:'Cría', emoji:'🐄', ing:rCria.ing, eg:rCria.eg, margen:rCria.margen, ingUSD:rCria.ingUSD, egUSD:rCria.egUSD, margenUSD:rCria.margenUSD },
+      { nombre:'Recría', emoji:'🌱', ing:rRec.ing, eg:rRec.eg, margen:rRec.margen, ingUSD:rRec.ingUSD, egUSD:rRec.egUSD, margenUSD:rRec.margenUSD },
+      { nombre:'Terminación', emoji:'🏭', ing:rEng.ing, eg:rEng.eg, margen:rEng.margen, ingUSD:rEng.ingUSD, egUSD:rEng.egUSD, margenUSD:rEng.margenUSD },
+    ].sort((a,b)=>b.margen-a.margen);
+    h += `<div class="panel"><div class="panel-title">📊 Resultado por actividad</div>${tablaActs320_(acts, true)}</div>`;
 
-    h += `<div class="panel"><div class="panel-title">📊 Resultado por actividad</div>
-      <div class="tw"><table class="dt"><thead><tr>
-        <th>Actividad</th><th class="tc">Ingresos</th><th class="tc">Egresos</th><th class="tc">Margen</th><th class="tc">% del total</th>
-      </tr></thead><tbody>`;
-    acts.forEach((a,i)=>{
-      const pct = marTotal!==0?(a.mar/Math.abs(marTotal)*100).toFixed(1):'—';
-      const cm  = a.mar>=0?'var(--green)':'var(--red)';
-      h += `<tr><td><strong>${['🥇','🥈','🥉'][i]||''} ${a.n}</strong></td>
-        <td class="tc">${fmMBTotal(a.ing,a.ingUSD)}</td><td class="tc">${fmMBTotal(a.eg,a.egUSD)}</td>
-        <td class="tc" style="color:${cm};font-weight:700">${a.mar>=0?'':'-'}${fmMBTotal(Math.abs(a.mar),Math.abs(a.marUSD))}</td>
-        <td class="tc"><span class="pill ${a.mar>=0?'pill-green':'pill-red'}">${pct}%</span></td>
-      </tr>`;
-    });
-    h += '</tbody></table></div></div>';
-
-    if (mortTot>0) {
+    if (mortTot>0 || mortResMB320_.tot.nacMuertos) {
+      const M = mortResMB320_.muertes;
+      const det = [['terneros',M.terneros],['vacas',M.vacas],['vaquillonas',M.vaquillonas],['vacas venta',M.vacasVenta],['toros',M.toros],['otros',M.otros]].filter(x=>x[1]).map(x=>fn(x[1])+' '+x[0]).join(' · ');
+      const an = n => fn(n)+' animal'+(n===1?'':'es');
       h += `<div class="panel" style="border:2px solid var(--red);background:rgba(200,50,50,0.05)">
         <div class="panel-title" style="color:var(--red)">💀 Mortandad por actividad</div>
         <div class="tw"><table class="dt"><tbody>
-          ${mortCria>0?`<tr><td>🐄 Cría</td><td class="tc" style="color:var(--red);font-weight:700">${mortCria} animales</td></tr>`:''}
-          ${mortRec>0?`<tr><td>🌱 Recría</td><td class="tc" style="color:var(--red);font-weight:700">${mortRec} animales</td></tr>`:''}
-          ${mortEng>0?`<tr><td>🏭 Terminación</td><td class="tc" style="color:var(--red);font-weight:700">${mortEng} animales</td></tr>`:''}
-          <tr style="background:rgba(200,50,50,0.1)"><td><strong>Total</strong></td><td class="tc" style="color:var(--red);font-weight:800;font-size:16px">${mortTot}</td></tr>
+          <tr><td>🐄 Cría${det?`<div style="font-size:11px;color:var(--text3)">${det}</div>`:''}</td><td class="tc" style="color:var(--red);font-weight:700">${an(mortCria)}</td></tr>
+          ${mortResMB320_.tot.nacMuertos?`<tr><td style="padding-left:20px;color:var(--text2)">Nacidos muertos (aparte: nunca estuvieron en el stock)</td><td class="tc" style="color:var(--text2)">${fn(mortResMB320_.tot.nacMuertos)}</td></tr>`:''}
+          <tr><td>🌱 Recría</td><td class="tc" style="color:var(--red);font-weight:700">${an(mortRec)}</td></tr>
+          <tr><td>🏭 Terminación</td><td class="tc" style="color:var(--red);font-weight:700">${an(mortEng)}</td></tr>
+          <tr style="background:rgba(200,50,50,0.1)"><td><strong>Total muertes</strong></td><td class="tc" style="color:var(--red);font-weight:800;font-size:16px">${fn(mortTot)}</td></tr>
         </tbody></table></div>
         <div style="font-size:12px;color:var(--red);margin-top:8px">⚠ La mortandad no se contabiliza como egreso — su impacto está en el menor stock valorizado.</div>
       </div>`;
@@ -17374,15 +17545,11 @@ function buildMargenBruto() {
   }
 
   if (tabMB === 'costos') {
-    // esCampanaActivaMB_ / filtroCampanaMB_ ya están definidas arriba,
-    // compartidas por toda la pantalla — no hace falta repetirlas acá.
-    const productosMB_ = (S.catalogs && S.catalogs.productos) || (S.cache.productos || []);
+    // v320 -- Costos (Crist, 06/12/2026): resumen por rubro y actividad, costo por
+    // cabeza y por kg producido, alimentación agrupada por tipo y veterinaria por producto.
+    const productosMB_ = ((S.catalogs && S.catalogs.productos && S.catalogs.productos.length) ? S.catalogs.productos : (S.cache.productos || []));
     const prodPorIdMB_ = Object.fromEntries(productosMB_.map(p=>[String(p.producto_id),p]));
     const consumosMB_ = (S.cache.consumos_insumos||[]).filter(c => filtroCampanaMB_(c.fecha, c.campana_id));
-
-    // Agrupa por producto, separando cantidad/costo por actividad — para que
-    // la tabla final sea un cruce Producto × Actividad con el total de las 3.
-    const porProductoMB_ = {}; // prod -> { unidad, cria:{cant,costo}, recria:{...}, terminacion:{...} }
     const actividadDe_ = (rodeoId) => {
       const rid = String(rodeoId);
       if (rodeosCriaMB_.has(rid)) return 'cria';
@@ -17390,73 +17557,91 @@ function buildMargenBruto() {
       if (rodeosEng.has(rid)) return 'terminacion';
       return null;
     };
+    // Los importes de abajo ya vienen convertidos POR TRANSACCIÓN a `moneda`.
+    const fmMBCosto_ = v => moneda==='USD' ? 'U$D '+fn(v,2) : '$ '+fn(Math.round(v||0));
+    const vMon_ = (d, k) => moneda==='USD' ? (Number(((d && d.usd) || {})[k]) || 0) : (Number(d && d[k]) || 0);
+    const ACTS_ = [
+      { k:'cria', n:'🐄 Cría', d:rCria.detalle }, { k:'recria', n:'🌱 Recría', d:rRec.detalle }, { k:'terminacion', n:'🏭 Terminación', d:rEng.detalle },
+    ];
+    const rub = ACTS_.map(a => ({
+      alim: vMon_(a.d,'egAlim') + vMon_(a.d,'egOtros'),
+      vet: vMon_(a.d,'egVet'),
+      sue: vMon_(a.d,'egSueldos'),
+      hon: vMon_(a.d,'egHonVet'),
+    }));
+    rub.forEach(r => { r.tot = r.alim + r.vet + r.sue + r.hon; });
+    const totR = k => rub.reduce((s,r)=>s+r[k],0);
+    const granTot = totR('tot');
+    const pctR = v => granTot>0 ? (v/granTot*100).toFixed(1).replace('.',',')+'%' : '—';
+    const filaRub = (lbl, k) => `<tr><td>${lbl}</td>${rub.map(r=>`<td class="tr">${fmMBCosto_(r[k])}</td>`).join('')}<td class="tr" style="font-weight:700;border-left:2px solid var(--border2)">${fmMBCosto_(totR(k))}</td><td class="tr">${pctR(totR(k))}</td></tr>`;
+    h += `<div class="panel">
+      <div class="panel-title">💲 Costos de producción — por rubro y actividad</div>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:10px">Campaña ${campSelecObjMB?campSelecObjMB.nombre:'—'}${esCampanaActivaMB_?' (en curso, hasta '+fd(corteGlobal)+')':' (cerrada)'} · sin la hacienda (EI, compras y cesiones), que está en el Reporte</div>
+      <div class="tw"><table class="dt"><thead><tr><th>Rubro</th>${ACTS_.map(a=>`<th class="tr">${a.n}</th>`).join('')}<th class="tr" style="border-left:2px solid var(--border2)">Total</th><th class="tr">% del total</th></tr></thead><tbody>
+        ${filaRub('🌾 Alimentación','alim')}
+        ${filaRub('💉 Veterinaria (remedios, pajuelas y gastos)','vet')}
+        ${filaRub('👤 Sueldos','sue')}
+        ${filaRub('🩺 Honorarios veterinarios','hon')}
+        <tr style="background:var(--bg2);font-weight:800"><td>Total costos</td>${rub.map(r=>`<td class="tr">${fmMBCosto_(r.tot)}</td>`).join('')}<td class="tr" style="border-left:2px solid var(--border2);color:var(--clay-text)">${fmMBCosto_(granTot)}</td><td class="tr">100%</td></tr>
+        <tr style="color:var(--text2)"><td>% de cada actividad</td>${rub.map(r=>`<td class="tr">${pctR(r.tot)}</td>`).join('')}<td style="border-left:2px solid var(--border2)"></td><td></td></tr>
+      </tbody></table></div>
+    </div>`;
+
+    // Costo por cabeza (existencia promedio) y por kg producido
+    const nomCamp_ = campSelecObjMB ? campSelecObjMB.nombre : '';
+    const kgP_ = k => (S._kgProd320 || {})[k + '|' + nomCamp_ + '|' + corteGlobal];
+    h += `<div class="panel">
+      <div class="panel-title">⚖ Costo por cabeza y por kg producido</div>
+      <div class="tw"><table class="dt"><thead><tr><th>Actividad</th><th class="tr">Cabezas promedio</th><th class="tr">Costo por cabeza</th><th class="tr">Kg producidos</th><th class="tr">Costo por kg producido</th><th class="tr">Margen por kg producido</th></tr></thead><tbody>
+        ${ACTS_.map((a,i) => {
+          const cabProm = ((Number(a.d.eiCab)||0) + (Number(a.d.efCab)||0)) / 2;
+          const kg = a.k==='cria' ? null : kgP_(a.k);
+          const margenA = moneda==='USD' ? [rCria,rRec,rEng][i].margenUSD : [rCria,rRec,rEng][i].margen;
+          const sinKg = a.k==='cria' ? '<span style="color:var(--text3);font-size:11px">se mide al destete</span>' : `<span style="color:var(--text3);font-size:11px">abrí el Dashboard de ${a.k==='recria'?'Recría':'Terminación'} con esta campaña</span>`;
+          return `<tr><td style="font-weight:600">${a.n}</td><td class="tr">${fn(Math.round(cabProm))}</td><td class="tr">${cabProm>0?fmMBCosto_(rub[i].tot/cabProm):'—'}</td>
+            <td class="tr">${kg>0?fn(Math.round(kg))+' kg':sinKg}</td><td class="tr">${kg>0?fmMBCosto_(rub[i].tot/kg):'—'}</td><td class="tr">${kg>0?fmMBCosto_(margenA/kg):'—'}</td></tr>`;
+        }).join('')}
+      </tbody></table></div>
+      <div style="font-size:11px;color:var(--text3);margin-top:6px">Cabezas promedio = (EI + EF) / 2. Costo = alimentación + veterinaria + sueldos + honorarios (sin la hacienda). Kg producidos: el mismo balance de kilos del panel "Producción de la campaña" de cada Dashboard.</div>
+    </div>`;
+
+    // Consumos por producto y actividad (Alimentación agrupada por tipo; Veterinaria aparte)
+    const porProd_ = { alim: {}, vet: {} };
     consumosMB_.forEach(c => {
       const act = actividadDe_(c.rodeo_id);
-      if (!act) return; // consumo de un rodeo que no pertenece a ninguna de las 3 actividades (p.ej. reproductoras sin categorizar)
+      if (!act) return;
       const pid = String(c.producto_id);
       const prod = prodPorIdMB_[pid];
-      const cat = (prod?.categoria||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
-      if (cat.includes('veterin')||cat.includes('sanid')) return; // esta pestaña es de Alimentación — Veterinaria queda para otra vista
+      const esVet = ciEsVet_(prod);
       const nombre = prod?.nombre || ('Producto '+pid);
-      const importeARS = (Number(c.cantidad)||0) * egPrecioVigenteProducto_(pid, c.fecha);
-      const importe = convertirAMoneda_(importeARS, c.fecha, moneda);
-      if (!porProductoMB_[nombre]) porProductoMB_[nombre] = { unidad: prod?.unidad||'', cria:{cant:0,costo:0}, recria:{cant:0,costo:0}, terminacion:{cant:0,costo:0} };
-      porProductoMB_[nombre][act].cant += Number(c.cantidad)||0;
-      porProductoMB_[nombre][act].costo += importe;
+      const importe = convertirAMoneda_((Number(c.cantidad)||0) * egPrecioVigenteProducto_(pid, c.fecha), c.fecha, moneda);
+      const bucket = esVet ? porProd_.vet : porProd_.alim;
+      if (!bucket[nombre]) bucket[nombre] = { unidad: prod?.unidad||'', tipo: ciTipoProducto_(prod, esVet), cria:{cant:0,costo:0}, recria:{cant:0,costo:0}, terminacion:{cant:0,costo:0} };
+      bucket[nombre][act].cant += Number(c.cantidad)||0;
+      bucket[nombre][act].costo += importe;
     });
-
-    const productosOrdenados = Object.keys(porProductoMB_).sort((a,b)=>{
-      const totA = porProductoMB_[a].cria.costo+porProductoMB_[a].recria.costo+porProductoMB_[a].terminacion.costo;
-      const totB = porProductoMB_[b].cria.costo+porProductoMB_[b].recria.costo+porProductoMB_[b].terminacion.costo;
-      return totB-totA;
-    });
-    // Los costos de acá arriba ya se convirtieron POR TRANSACCIÓN (fecha de
-    // cada consumo) a `moneda` — no son ARS crudos, así que se formatean
-    // directo, sin volver a pasar por fmMB()/fmMBTotal() (que asumen que
-    // reciben ARS y convierten con una única cotización, la del corte).
-    const fmMBCosto_ = v => moneda==='USD' ? 'U$D '+fn(v,2) : '$ '+fn(Math.round(v||0));
-
-    if (!productosOrdenados.length) {
-      h += '<div class="empty-state"><span class="ico">🌾</span><div class="msg">No hay consumos de Alimentación cargados en esta campaña.</div></div>';
-    } else {
-      let totCriaCant=0, totRecCant=0, totEngCant=0, totCriaCosto=0, totRecCosto=0, totEngCosto=0;
-      h += `<div class="panel">
-        <div class="panel-title">🌾 Alimentación consumida — por producto y actividad</div>
-        <div style="font-size:11px;color:var(--text3);margin-bottom:10px">Campaña ${campSelecObjMB?campSelecObjMB.nombre:'—'}${esCampanaActivaMB_?' (en curso, hasta '+fd(corteGlobal)+')':' (cerrada)'} · unifica los consumos de Cría, Recría y Terminación</div>
-        <div class="tw"><table class="dt"><thead><tr>
-          <th>Producto</th>
-          <th class="tr">🐄 Cría</th><th class="tr">🌱 Recría</th><th class="tr">🏭 Terminación</th>
-          <th class="tr" style="border-left:2px solid var(--border2)">TOTAL cantidad</th><th class="tr">TOTAL costo</th>
-        </tr></thead><tbody>`;
-      productosOrdenados.forEach(nombre => {
-        const d = porProductoMB_[nombre];
-        const totCant = d.cria.cant+d.recria.cant+d.terminacion.cant;
-        const totCosto = d.cria.costo+d.recria.costo+d.terminacion.costo;
-        totCriaCant+=d.cria.cant; totRecCant+=d.recria.cant; totEngCant+=d.terminacion.cant;
-        totCriaCosto+=d.cria.costo; totRecCosto+=d.recria.costo; totEngCosto+=d.terminacion.costo;
-        h += `<tr>
-          <td style="font-weight:600">${nombre}</td>
-          <td class="tr">${d.cria.cant?fn(d.cria.cant)+' '+d.unidad:'—'}</td>
-          <td class="tr">${d.recria.cant?fn(d.recria.cant)+' '+d.unidad:'—'}</td>
-          <td class="tr">${d.terminacion.cant?fn(d.terminacion.cant)+' '+d.unidad:'—'}</td>
-          <td class="tr" style="border-left:2px solid var(--border2);font-weight:700">${fn(totCant)} ${d.unidad}</td>
-          <td class="tr"><strong>${fmMBCosto_(totCosto)}</strong></td>
-        </tr>`;
+    const tablaProd_ = (bucket, titulo, ordenTipos, vacio) => {
+      const nombres = Object.keys(bucket);
+      if (!nombres.length) return `<div class="panel"><div class="panel-title">${titulo}</div><div style="font-size:13px;color:var(--text3)">${vacio}</div></div>`;
+      const tot = d => d.cria.costo + d.recria.costo + d.terminacion.costo;
+      const celda = (x, u) => x.cant ? `${fn(x.cant, x.cant%1?1:0)} ${u}<div style="font-size:11px;color:var(--text3)">${fmMBCosto_(x.costo)}</div>` : '—';
+      let t = `<div class="panel"><div class="panel-title">${titulo}</div><div class="tw"><table class="dt"><thead><tr><th>Producto</th><th class="tr">🐄 Cría</th><th class="tr">🌱 Recría</th><th class="tr">🏭 Terminación</th><th class="tr" style="border-left:2px solid var(--border2)">Total costo</th></tr></thead><tbody>`;
+      const totA = { cria:0, recria:0, terminacion:0 };
+      ordenTipos.forEach(tipo => {
+        const ns = nombres.filter(n => bucket[n].tipo === tipo).sort((a,b)=>tot(bucket[b])-tot(bucket[a]));
+        if (!ns.length) return;
+        const sub = { cria:0, recria:0, terminacion:0 };
+        ns.forEach(n => { ['cria','recria','terminacion'].forEach(k => { sub[k] += bucket[n][k].costo; totA[k] += bucket[n][k].costo; }); });
+        t += `<tr style="background:var(--bg2);font-weight:700"><td>${tipo}</td><td class="tr">${fmMBCosto_(sub.cria)}</td><td class="tr">${fmMBCosto_(sub.recria)}</td><td class="tr">${fmMBCosto_(sub.terminacion)}</td><td class="tr" style="border-left:2px solid var(--border2)">${fmMBCosto_(sub.cria+sub.recria+sub.terminacion)}</td></tr>`;
+        ns.forEach(n => { const d = bucket[n];
+          t += `<tr><td style="padding-left:18px">${n}</td><td class="tr">${celda(d.cria,d.unidad)}</td><td class="tr">${celda(d.recria,d.unidad)}</td><td class="tr">${celda(d.terminacion,d.unidad)}</td><td class="tr" style="border-left:2px solid var(--border2);font-weight:600">${fmMBCosto_(tot(d))}</td></tr>`; });
       });
-      const totCantGeneral = totCriaCant+totRecCant+totEngCant;
-      const totCostoGeneral = totCriaCosto+totRecCosto+totEngCosto;
-      h += `<tr style="background:var(--bg2);font-weight:800">
-        <td>TOTAL</td>
-        <td class="tr">${fn(totCriaCant)}</td>
-        <td class="tr">${fn(totRecCant)}</td>
-        <td class="tr">${fn(totEngCant)}</td>
-        <td class="tr" style="border-left:2px solid var(--border2)">${fn(totCantGeneral)}</td>
-        <td class="tr" style="color:var(--clay-text);font-size:15px">${fmMBCosto_(totCostoGeneral)}</td>
-      </tr>`;
-      h += `</tbody></table></div>
-        <div style="font-size:11px;color:var(--text3);margin-top:8px">La columna "TOTAL cantidad" solo suma entre actividades cuando el producto usa la misma unidad en las tres — si un mismo insumo se carga con unidades distintas según la actividad, esa suma no es comparable (revisar el catálogo de Productos).</div>
-      </div>`;
-    }
+      t += `<tr style="background:var(--bg2);font-weight:800"><td>TOTAL</td><td class="tr">${fmMBCosto_(totA.cria)}</td><td class="tr">${fmMBCosto_(totA.recria)}</td><td class="tr">${fmMBCosto_(totA.terminacion)}</td><td class="tr" style="border-left:2px solid var(--border2);color:var(--clay-text);font-size:15px">${fmMBCosto_(totA.cria+totA.recria+totA.terminacion)}</td></tr></tbody></table></div>`;
+      return t + `</div>`;
+    };
+    h += tablaProd_(porProd_.alim, '🌾 Alimentación consumida — por tipo, producto y actividad', ['Pastoreo','Rollos y silo','Granos','Sales, concentrados y otros'], 'No hay consumos de Alimentación cargados en esta campaña.');
+    h += tablaProd_(porProd_.vet, '💉 Veterinaria consumida — por producto y actividad', ['Remedios','Pajuelas'], 'No hay consumos de Veterinaria cargados en esta campaña.');
+    h += `<div style="font-size:11px;color:var(--text3);margin:-8px 0 16px">Las tablas por producto son solo los consumos con rodeo. La Veterinaria del resumen de arriba suma además los gastos veterinarios globales de las facturas (sin rodeo).</div>`;
   }
 
   if (tabMB === 'productivo') {
@@ -17530,16 +17715,19 @@ function buildMargenBruto() {
       </ul>
     </div></div>`;
 
-    if (mortTot>0) {
+    if (mortTot>0 || mortResMB320_.tot.nacMuertos) {
+      // v320 -- nacidos muertos aparte (no son muertes) + cuadro por rodeo de madres
       h+=`<div class="panel" style="border:2px solid var(--red);background:rgba(200,50,50,0.05)">
         <div class="panel-title" style="color:var(--red)">💀 Resumen de mortandad</div>
         <div class="tw"><table class="dt"><tbody>
-          ${mortCria>0?`<tr><td>🐄 Cría</td><td class="tc" style="color:var(--red);font-weight:700">${mortCria} cabezas</td></tr>`:''}
-          ${mortRec>0?`<tr><td>🌱 Recría</td><td class="tc" style="color:var(--red);font-weight:700">${mortRec} cabezas</td></tr>`:''}
-          ${mortEng>0?`<tr><td>🏭 Terminación</td><td class="tc" style="color:var(--red);font-weight:700">${mortEng} cabezas</td></tr>`:''}
-          <tr style="background:rgba(200,50,50,0.12)"><td><strong>Total</strong></td><td class="tc" style="color:var(--red);font-weight:800;font-size:18px">${mortTot} cabezas</td></tr>
+          <tr><td>🐄 Cría</td><td class="tc" style="color:var(--red);font-weight:700">${fn(mortCria)} cabeza${mortCria===1?'':'s'}</td></tr>
+          <tr><td>🌱 Recría</td><td class="tc" style="color:var(--red);font-weight:700">${fn(mortRec)} cabeza${mortRec===1?'':'s'}</td></tr>
+          <tr><td>🏭 Terminación</td><td class="tc" style="color:var(--red);font-weight:700">${fn(mortEng)} cabeza${mortEng===1?'':'s'}</td></tr>
+          <tr style="background:rgba(200,50,50,0.12)"><td><strong>Total muertes</strong></td><td class="tc" style="color:var(--red);font-weight:800;font-size:18px">${fn(mortTot)} cabezas</td></tr>
+          ${mortResMB320_.tot.nacMuertos?`<tr><td style="color:var(--text2)">Nacidos muertos (aparte)</td><td class="tc" style="color:var(--text2)">${fn(mortResMB320_.tot.nacMuertos)}</td></tr>`:''}
         </tbody></table></div>
-      </div>`;
+      </div>
+      <div class="panel"><div class="panel-title">🐣 Nacidos y muertes de terneros por rodeo de madres</div>${htmlCuadroMortTerneros_(mortResMB320_)}</div>`;
     }
 
     if (abortTot>0) {
@@ -17560,6 +17748,8 @@ function buildMargenBruto() {
     // Reproducción (datosReproduccionCampana_ / calcKpisReproduccionJS_),
     // con la campaña ya elegida en esta pantalla (campSelecMB).
     const kpi = calcKpisReproduccionJS_(datosReproduccionCampana_(campSelecMB), null);
+    // v320 -- sin destetes cargados todavía (la campaña desteta al año siguiente): "—", no 0%
+    const sinDestete320_ = !!(kpi && !(kpi.destete && Number(kpi.destete.total_destetados) > 0));
     if (kpi) {
       function pctMB(v) { return v!==null&&v!==undefined ? `<strong>${v}%</strong>` : '<span style="color:var(--muted)">—</span>'; }
       h += `<div class="panel">
@@ -17572,7 +17762,7 @@ function buildMargenBruto() {
           <tr><td>Preñez IATF</td><td class="tc">${pctMB(kpi.servicio?.indice_prenez_iatf)}</td></tr>
           <tr><td>Preñez toro</td><td class="tc">${pctMB(kpi.servicio?.indice_prenez_toro)}</td></tr>
           <tr><td>Parición</td><td class="tc">${pctMB(kpi.paricion?.indice_paricion)}</td></tr>
-          <tr><td>Destete (s/ preñadas)</td><td class="tc">${pctMB(kpi.destete?.indice_destete)}</td></tr>
+          <tr><td>Destete (s/ preñadas)</td><td class="tc">${sinDestete320_?'<span style="color:var(--muted)">— aún no se destetó</span>':pctMB(kpi.destete?.indice_destete)}</td></tr>
         </tbody></table></div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
           <div style="background:var(--bg2);border-radius:8px;padding:10px 16px;text-align:center">
@@ -17581,19 +17771,20 @@ function buildMargenBruto() {
           </div>
           <div style="background:var(--bg2);border-radius:8px;padding:10px 16px;text-align:center">
             <div style="font-size:11px;color:var(--text2);text-transform:uppercase;margin-bottom:4px">% Destete</div>
-            <div style="font-size:20px;font-weight:800">${pctMB(kpi.destete?.indice_destete)}</div>
+            <div style="font-size:20px;font-weight:800">${sinDestete320_?'<span style="color:var(--muted);font-size:14px">— aún no se destetó</span>':pctMB(kpi.destete?.indice_destete)}</div>
           </div>
           <div style="background:var(--bg2);border-radius:8px;padding:10px 16px;text-align:center">
             <div style="font-size:11px;color:var(--text2);text-transform:uppercase;margin-bottom:4px">Nacidos vivos</div>
-            <div style="font-size:20px;font-weight:800">${fn(kpi.paricion?.nacidos_vivos||0)}</div>
+            <div style="font-size:20px;font-weight:800">${fn(mortResMB320_.tot.vivos)}</div>
           </div>
           <div style="background:var(--bg2);border-radius:8px;padding:10px 16px;text-align:center">
             <div style="font-size:11px;color:var(--text2);text-transform:uppercase;margin-bottom:4px">Destetados</div>
-            <div style="font-size:20px;font-weight:800">${fn(kpi.destete?.total_destetados||0)}</div>
+            <div style="font-size:20px;font-weight:800">${sinDestete320_?'—':fn(kpi.destete?.total_destetados||0)}</div>
           </div>
           <div style="background:var(--bg2);border-radius:8px;padding:10px 16px;text-align:center">
             <div style="font-size:11px;color:var(--text2);text-transform:uppercase;margin-bottom:4px">Mort. terneros</div>
-            <div style="font-size:20px;font-weight:800;color:${(kpi.destete?.mortandad_terneros||0)>0?'var(--red)':'inherit'}">${fn(kpi.destete?.mortandad_terneros||0)}</div>
+            <div style="font-size:20px;font-weight:800;color:${mortResMB320_.tot.perdida>0?'var(--red)':'inherit'}">${fn(mortResMB320_.tot.perdida)}</div>
+            <div style="font-size:10px;color:var(--text3)">${fn(mortResMB320_.tot.nacMuertos)} nacidos muertos + ${fn(mortResMB320_.tot.depred+mortResMB320_.tot.otras)} después</div>
           </div>
         </div>
       </div>`;
@@ -19248,6 +19439,7 @@ async function exportarStockExcel_(campoId) {
       });
       mortandad.forEach(m => {
         if (!inRange(m.fecha) || !rodeoIdsSet.has(String(m.rodeo_id))) return;
+        if (esMortandadPorParicion_(m)) return; // nacido muerto: no es muerte de la madre
         const c=cat_(m.rodeo_id); if(c) r.muerte[c]=(r.muerte[c]||0)+(Number(m.cantidad)||1);
       });
       abortos.forEach(a => {
@@ -23740,7 +23932,7 @@ async function fdGrabarHacienda_(modo) {
         } else if (it.clase === 'muerte_ternero' || it.clase === 'muerte') {
           const rm = it.clase === 'muerte_ternero' ? fdHacRodeoTerneros_(r.rodeo_id) : r;
           const res = await apiCall('create', { body: { entity: 'mortandad', data: { fecha: it.fecha, campana_id: campId, rodeo_id: String(rm.rodeo_id), caravana_ternero: '',
-            cantidad: it.cab, observacion: obs, causa: '', ya_habia_parido: o.parido === 'Sí' ? 'Sí' : '' } } });
+            cantidad: it.cab, observacion: obs, causa: (function(){ const mm = String(obs||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().match(/causa\s*:\s*([a-z ]+)/); return mm ? (causaDesdePalabra_(mm[1]) || '') : ''; })() /* v320 -- CAUSA: de Fielddata */, ya_habia_parido: o.parido === 'Sí' ? 'Sí' : '' } } });
           id = res && res.id || '';
         } else if (it.clase === 'recat' || it.clase === 'traslado_campo') {
           // v276 -- entre actividades distintas es una cesión: lleva peso y precio
