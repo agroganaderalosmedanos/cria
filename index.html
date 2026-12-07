@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_325';
+const APP_VERSION = 'index_consolidado_4_6_155_326';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -5027,7 +5027,7 @@ window.exportarCostosInsumos301_ = async function () {
     [ws1, ws2].forEach(ws => { if (ws.A1) ws.A1.s = { font: { bold: true, sz: 13 } }; });
     X.utils.book_append_sheet(wb, ws1, 'Por producto');
     X.utils.book_append_sheet(wb, ws2, 'Consumos');
-    X.writeFile(wb, (u.tipo === 'Alimentación' ? 'Alimentacion' : 'Veterinaria') + '_' + u.nomAct.replace('í', 'i') + '_' + String(u.campNombre).replace('/', '-') + '.xlsx');
+    xlFormatoMiles326_(wb); X.writeFile(wb, (u.tipo === 'Alimentación' ? 'Alimentacion' : 'Veterinaria') + '_' + u.nomAct.replace('í', 'i') + '_' + String(u.campNombre).replace('/', '-') + '.xlsx');
   } catch (err) { toast(err.message, 'err'); }
 };
 
@@ -7435,7 +7435,7 @@ async function exportarMortandadAnalisisExcel_() {
       XLSX.utils.book_append_sheet(wb, ws5, 'Cobertura campañas');
     }
 
-    const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+    xlFormatoMiles326_(wb); const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
     const blob = new Blob([buf], {type:'application/octet-stream'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -7852,7 +7852,7 @@ async function exportarPerdidasReproductivasExcel_() {
     }
     XLSX.utils.book_append_sheet(wb, wsNV, 'No van a nacer');
 
-    const buf = XLSX.write(wb, { bookType:'xlsx', type:'array' });
+    xlFormatoMiles326_(wb); const buf = XLSX.write(wb, { bookType:'xlsx', type:'array' });
     const blob = new Blob([buf], { type:'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -14021,7 +14021,7 @@ window.exportarComparacionEngordeExcel_ = async function () {
     const wb = X.utils.book_new();
     try { xlAgregarHojaPantallaActual325_(X, wb); } catch (e) { console.warn('hoja pantalla', e); } // v325 -- lo que se ve en pantalla
     X.utils.book_append_sheet(wb, ws, 'Comparación');
-    X.writeFile(wb, 'Comparacion_corrales_' + String(d.campana).replace('/', '-') + '.xlsx');
+    xlFormatoMiles326_(wb); X.writeFile(wb, 'Comparacion_corrales_' + String(d.campana).replace('/', '-') + '.xlsx');
   } catch (err) { toast(err.message, 'err'); }
 };
 function buildEngordeComparacion_(rodeosEngTodos, fm) {
@@ -15316,7 +15316,7 @@ window.exportarInsumosExcel_ = async function () {
     X.utils.book_append_sheet(wb, wsS, 'Stock');
     X.utils.book_append_sheet(wb, wsM, 'Movimientos');
     const nombreProd = fProd && prodMap[String(fProd)] ? '_' + prodMap[String(fProd)].nombre.replace(/[^A-Za-z0-9]+/g, '_') : '';
-    X.writeFile(wb, 'Insumos' + nombreProd + '_' + fechaStock + '.xlsx');
+    xlFormatoMiles326_(wb); X.writeFile(wb, 'Insumos' + nombreProd + '_' + fechaStock + '.xlsx');
     toast('Excel generado', 'ok');
   } catch (e) {
     toast('No se pudo generar el Excel: ' + e.message, 'err');
@@ -18408,7 +18408,7 @@ async function exportarAuditoriaCriaExcel_() {
     });
     XLSX.utils.book_append_sheet(wb, ws5, 'Movimientos detalle');
 
-    const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+    xlFormatoMiles326_(wb); const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
     const blob = new Blob([buf], {type:'application/octet-stream'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -18634,7 +18634,7 @@ async function exportarAuditoriaReproductivaExcel_() {
     estilarFila_(ws2, filaHeaderIdx2 + 1 + filas2.length, headers2.length, ST_TOTAL);
     XLSX.utils.book_append_sheet(wb, ws2, 'Reproducción por rodeo');
 
-    const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+    xlFormatoMiles326_(wb); const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
     const blob = new Blob([buf], {type:'application/octet-stream'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -18905,7 +18905,7 @@ async function exportarAuditoriaRecriaExcel_() {
     });
     XLSX.utils.book_append_sheet(wb, ws3, 'Movimientos detalle');
 
-    const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+    xlFormatoMiles326_(wb); const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
     const blob = new Blob([buf], {type:'application/octet-stream'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -19330,6 +19330,20 @@ function buildInformeDirectorioHtml_(D) {
       return ['Cabezas', fmt(a.eiCab) + ' → ' + fmt(a.efCab), cc];
     }
     function valStat(a) { var d = num(a.efVal) - num(a.eiVal); return ['Valor de la hacienda', bigS(d), num(a.eiVal) ? sgn(d, pctOf(d, a.eiVal)) : '']; }
+    // v325b -- valor POR CABEZA (Crist: el valor total baja cuando la actividad entrega hacienda)
+    function porCab(v, c) { return num(c) ? num(v) / num(c) : null; }
+    function fCab(x) { return (USD ? 'U$S' + NB : '$') + fmt(x); }
+    function valCabStat(a) {
+      var i = porCab(a.eiVal, a.eiCab), f = porCab(a.efVal, a.efCab);
+      if (!has(i) || !has(f)) return valStat(a);
+      return ['Valor por cabeza', fCab(i) + ' → ' + fCab(f), i ? sgn(f - i, pctOf(f - i, i)) : ''];
+    }
+    function salioStat(partes) {
+      var p = partes.filter(function (x) { return num(x[0]) > 0; });
+      if (!p.length) return null;
+      var tot = p.reduce(function (s, x) { return s + num(x[0]); }, 0);
+      return ['Hacienda que salió', fmt(tot) + ' cab.', p.map(function (x) { return fmt(x[0]) + ' ' + x[1]; }).join(' · ')];
+    }
     function utilStat(a) { return [num(a.util) < 0 ? 'Pérdida' : 'Utilidad', big(Math.abs(num(a.util))), utilPos ? pct(a.share) + ' del total' : '']; }
     function resultSentence(k) {
       var a = act(k);
@@ -19367,20 +19381,25 @@ function buildInformeDirectorioHtml_(D) {
     if (num(te.cesRecCab) > 0) entrego.push(fmt(te.cesRecCab) + ' novillitos');
     var rcCab = (num(rc.efCab) < num(rc.eiCab) && entrego.length) ? 'entregó ' + entrego.join(' y ') : null;
     var teCab = (num(te.efCab) < num(te.eiCab) && num(te.ventasCab) > 0) ? 'tras vender ' + fmt(te.ventasCab) : null;
+    var salCr = salioStat([[cr.cesEnvCab, 'a Recría'], [cr.ventasCab, 'vendidas']]);
+    var salRc = salioStat([[cr.cesRecCab, 'vientres a Cría'], [te.cesRecCab, 'novillitos a corral'], [num(rc.cesEnvCab) - num(cr.cesRecCab) - num(te.cesRecCab), 'cedidas'], [rc.ventasCab, 'vendidas']]);
+    var salTe = salioStat([[te.ventasCab, 'novillos vendidos'], [te.cesEnvCab, 'cedidos']]);
+    // si la actividad crece en cabezas (Cría) se muestra el valor TOTAL; si entrega hacienda y baja, el valor POR CABEZA
+    var st3 = function (a, cabX, sal) { return [cabStat(a, cabX), (num(a.efCab) >= num(a.eiCab) ? valStat(a) : valCabStat(a))].concat(sal ? [sal] : []).concat([utilStat(a)]); };
     var cards = [
-      ['Cría', '“Nuestra fábrica”', DG, crTxt, [cabStat(cr), valStat(cr), utilStat(cr)]],
-      ['Recría', top[0] === 'recria' && utilPos ? 'El motor del resultado' : 'Recría y reposición', OL, rcTxt, [cabStat(rc, rcCab), valStat(rc), utilStat(rc)]],
-      ['Terminación', 'Valor agregado en el corral', TC, teTxt.trim(), [cabStat(te, teCab), valStat(te), utilStat(te)]]
+      ['Cría', '“Nuestra fábrica”', DG, crTxt, st3(cr, null, salCr)],
+      ['Recría', top[0] === 'recria' && utilPos ? 'El motor del resultado' : 'Recría y reposición', OL, rcTxt, st3(rc, null, salRc)],
+      ['Terminación', 'Valor agregado en el corral', TC, teTxt.trim(), st3(te, null, salTe)]
     ];
     var ac = cards.map(function (c) {
       var st = c[4].map(function (s) {
-        return '<div style="display:flex;justify-content:space-between;align-items:baseline;padding:3px 0;border-top:1px solid ' + GR + ';font-size:11.5px;">' +
+        return '<div style="display:flex;justify-content:space-between;align-items:baseline;padding:2px 0;border-top:1px solid ' + GR + ';font-size:11px;">' +
           '<span style="color:' + MU + ';">' + s[0] + '</span><span><b style="color:' + INK + ';">' + s[1] + '</b> <span style="color:' + MU + ';font-size:11px;">' + s[2] + '</span></span></div>';
       }).join('');
-      return '<div style="background:#fff;border:1px solid ' + GR + ';border-top:3px solid ' + c[2] + ';border-radius:3px;padding:10px 16px 6px 16px;display:flex;flex-direction:column;min-height:0;">' +
+      return '<div style="background:#fff;border:1px solid ' + GR + ';border-top:3px solid ' + c[2] + ';border-radius:3px;padding:8px 16px 4px 16px;display:flex;flex-direction:column;min-height:0;overflow:hidden;">' +
         '<div style="display:flex;justify-content:space-between;align-items:baseline;"><div class="lora" style="font-size:17px;color:' + DG + ';">' + c[0] + '</div>' +
         '<div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:' + c[2] + ';font-weight:700;">' + c[1] + '</div></div>' +
-        '<div style="font-size:12px;line-height:1.42;margin:5px 0 6px 0;">' + c[3] + '</div><div style="margin-top:auto;">' + st + '</div></div>';
+        '<div style="font-size:11.5px;line-height:1.38;margin:4px 0 4px 0;">' + c[3] + '</div><div style="margin-top:auto;">' + st + '</div></div>';
     }).join('');
     var cuando = enCurso ? 'Al ' + largo(D.corte) + ', con la campaña ' + campNom + ' todavía en curso,' : 'Al cierre de la campaña ' + campNom + ' (' + dmy(camp.fin) + '),';
     var p1;
@@ -19396,12 +19415,15 @@ function buildInformeDirectorioHtml_(D) {
     var p2 = (valDelta > 0 ? 'La empresa además <b style="color:' + DG + ';">se capitalizó</b>: la' : 'La') + ' hacienda pasó de ' + fmt(H.eiCab) + ' a <b style="color:' + DG + ';">' + fmt(H.efCab) + ' cabezas (' + sgn(cabDelta, pct(cabPct)) + ')</b> y su valor, de ' + vI + ' a <b style="color:' + DG + ';">' + vF + vDet + '</b>.' +
       (valDelta > 0 ? ' Buena parte de lo generado quedó en el rodeo, como mayor capacidad de producción para las próximas campañas.' : '');
     var p3 = 'Las tres actividades cumplieron su papel en el ciclo completo, de la cría al novillo terminado.';
+    // v325b -- aclaración de calendario (Crist, 07/12/2026): mientras no se haga el destete, las existencias por actividad no son comparables
+    var aclar = (enCurso && num(R.alPie) > 0) ? '<b style="color:' + DG + ';">Una aclaración para leer las existencias por actividad.</b> La campaña comienza después del destete: por eso la existencia inicial de Cría no incluía terneros, mientras que la final contiene los ' + fmt(R.alPie) + ' terneros nacidos en esta campaña, lo que explica su aumento. A la inversa, la existencia inicial de Recría incluía el destete de la campaña anterior y la final todavía no refleja el de esta campaña, que se recibirá' + (destY ? ' en ' + destY : ' con el destete') + '. Cuando se haga el destete, ambas actividades se emparejan.' : '';
     var desafio = (enCurso ? 'Para lo que resta de la campaña, el desafío es sostener estos índices' : 'Para la próxima campaña, el desafío es sostener estos índices') +
       (num(R.depred) > 0 ? ', reforzar el control de la depredación en la cría' : '') +
       (enCurso && destY ? ' y completar el destete ' + destY + ' con la misma eficiencia.' : ' y seguir mejorando la eficiencia del ciclo completo.');
     var body = '<div class="row" style="gap:36px;"><div class="col" style="width:470px;flex:none;">' +
-      '<div style="font-size:14.5px;line-height:1.62;color:' + INK + ';"><p style="margin-bottom:12px;">' + p1 + '</p><p style="margin-bottom:12px;">' + p2 + '</p><p>' + p3 + '</p></div>' +
-      '<div class="callout" style="margin-top:auto;">' + desafio + '<div style="margin-top:8px;font-weight:600;color:' + DG + ';">Gerencia · Agroganadera Los Médanos</div></div></div>' +
+      '<div style="font-size:' + (aclar ? '13.5px;line-height:1.5' : '14.5px;line-height:1.62') + ';color:' + INK + ';"><p style="margin-bottom:' + (aclar ? 8 : 12) + 'px;">' + p1 + '</p><p style="margin-bottom:' + (aclar ? 8 : 12) + 'px;">' + p2 + '</p><p>' + p3 + '</p></div>' +
+      (aclar ? '<div style="font-size:12px;line-height:1.45;color:' + INK + ';margin-top:10px;padding:9px 12px;border:1px solid ' + GR + ';background:#fff;border-radius:3px;">' + aclar + '</div>' : '') +
+      '<div class="callout" style="margin-top:auto;' + (aclar ? 'padding:9px 14px;font-size:12px;' : '') + '">' + desafio + '<div style="margin-top:' + (aclar ? 4 : 8) + 'px;font-weight:600;color:' + DG + ';">Gerencia · Agroganadera Los Médanos</div></div></div>' +
       '<div style="flex:1;display:grid;grid-template-rows:repeat(3,1fr);gap:10px;min-height:0;">' + ac + '</div></div>';
     var cabFr = cabDelta >= 0 ? pct(cabPct) + ' más de cabezas' : 'un rodeo ' + pct(-cabPct) + ' más chico';
     var title;
@@ -19968,6 +19990,33 @@ async function descargarInformeDirectorioPdf325_() {
     w.focus(); w.print();
   } catch (e) { console.error(e); toast('Error al armar el PDF: ' + e.message, 'err'); }
 }
+
+// v326 -- separador de miles en TODOS los Excel: los números sin formato salen "1.506.615.825"
+// (Excel usa el punto de Argentina). No toca IDs, caravanas, años ni códigos (se mira el título de la columna).
+function xlFormatoMiles326_(wb) {
+  try {
+    const XL = window.XLSX; if (!XL || !wb || !wb.Sheets) return;
+    const NO = /(^|[^a-záéíóú])(id|ids|caravana|caravanas|año|anio|nro|n°|nº|código|codigo|pid|abid|cuit|dni|tel[eé]fono|versi[oó]n)([^a-záéíóú]|$)/i;
+    (wb.SheetNames || []).forEach(nm => {
+      const ws = wb.Sheets[nm]; if (!ws || !ws['!ref']) return;
+      const rg = XL.utils.decode_range(ws['!ref']);
+      for (let c = rg.s.c; c <= rg.e.c; c++) {
+        let titulo = '';
+        for (let r = rg.s.r; r <= rg.e.r; r++) {
+          const a = XL.utils.encode_cell({ r, c }), cel = ws[a];
+          if (!cel) continue;
+          if (cel.t === 's' && String(cel.v || '').trim()) { titulo = String(cel.v); continue; }
+          if (cel.t !== 'n' || typeof cel.v !== 'number' || !isFinite(cel.v)) continue;
+          if (cel.z && cel.z !== 'General') continue;
+          if (NO.test(titulo)) continue;
+          const z = Number.isInteger(cel.v) ? '#,##0' : '#,##0.00';
+          cel.z = z;
+          if (cel.s && typeof cel.s === 'object') cel.s = Object.assign({}, cel.s, { numFmt: z }); else cel.s = { numFmt: z };
+        }
+      }
+    });
+  } catch (e) { console.warn('formato miles', e); }
+}
 async function exportarAuditoriaMargenBrutoExcel_() {
   toast('Generando Excel de Margen Bruto Ganadero... puede tardar unos segundos', 'ok');
   const tabOrig = S.mbTab;
@@ -20011,7 +20060,7 @@ async function exportarAuditoriaMargenBrutoExcel_() {
       XLSX.utils.book_append_sheet(wb, ws, nombre.slice(0, 31));
     }
     S.mbTab = tabOrig;
-    const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    xlFormatoMiles326_(wb); const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
     const blob = new Blob([buf], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -20286,7 +20335,7 @@ async function exportarAuditoriaEngordeExcel_() {
     });
     XLSX.utils.book_append_sheet(wb, ws3, 'Movimientos detalle');
 
-    const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+    xlFormatoMiles326_(wb); const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
     const blob = new Blob([buf], {type:'application/octet-stream'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -20442,7 +20491,7 @@ async function exportarIndicesReproduccionExcel_() {
     try { xlAgregarHojaPantallaActual325_(XLSX, wb); } catch (e) { console.warn('hoja pantalla', e); } // v325 -- lo que se ve en pantalla
     XLSX.utils.book_append_sheet(wb, ws, 'Reproducción por Rodeo');
 
-    const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+    xlFormatoMiles326_(wb); const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
     const blob = new Blob([buf], {type:'application/octet-stream'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -20835,7 +20884,7 @@ async function exportarStockExcel_(campoId) {
     });
 
     // Exportar
-    const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+    xlFormatoMiles326_(wb); const buf = XLSX.write(wb, {bookType:'xlsx', type:'array'});
     const blob = new Blob([buf], {type:'application/octet-stream'});
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -21401,7 +21450,7 @@ function exportStockHaciendaXLSX_(data, desde, hasta, campoLabel, mensual) {
     });
   }
 
-  XLSX.writeFile(wb, 'Stock_Hacienda_' + desde + '_' + hasta + '.xlsx');
+  xlFormatoMiles326_(wb); XLSX.writeFile(wb, 'Stock_Hacienda_' + desde + '_' + hasta + '.xlsx');
   toast('Excel descargado', 'ok');
 }
 
