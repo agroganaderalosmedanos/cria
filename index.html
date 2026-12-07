@@ -265,7 +265,7 @@ details.dash-det:not([open]){padding-bottom:12px}
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_327';
+const APP_VERSION = 'index_consolidado_4_6_155_328';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -3358,10 +3358,10 @@ function esPorCabezaSegunActividad_(cat, rodeo) {
   if (cat === 'vaquillona' && normAct_(rodeo.actividad) === 'cria') return true;
   return false;
 }
-function valorizarRodeoAFecha_(rodeo, stock, fecha, fechaPrecio) {
+function valorizarRodeoAFecha_(rodeo, stock, fecha, fechaPrecio, sinValorCierre) {
   const cant = Number(stock) || 0;
   if (!cant) return 0;
-  const ci313 = cierreRodeoAFecha_(rodeo.rodeo_id, fecha); // v313 -- campaña cerrada: valor guardado
+  const ci313 = sinValorCierre ? null : cierreRodeoAFecha_(rodeo.rodeo_id, fecha); // v313 -- campaña cerrada: valor guardado (v328: salvo que se pida otro precio)
   if (ci313 && Number(ci313.cab) > 0) return cant * (Number(ci313.valor) || 0) / Number(ci313.cab);
   const p = preciosValGet_(fechaPrecio || fecha); // v313 -- al cerrar se elige el mes de precios
   const cat = (rodeo.categoria || '').toLowerCase().trim();
@@ -3401,6 +3401,215 @@ function valorizarStockPorRodeoAFecha_(stockPorRodeo, rodeosFiltro, fecha) {
     total += valorizarRodeoAFecha_(r, stock, fecha);
   });
   return total;
+}
+// ═══════════════════════════════════════════════════════════════════════
+// v328 -- RESULTADO POR TENENCIA (Crist, 07/12/2026)
+// Tenencia = lo que se ganó o perdió solo por TENER la hacienda mientras cambiaba su
+// precio: la existencia inicial (mismas cabezas y kilos) valorizada al precio del
+// corte, menos la misma existencia a su precio de inicio. Resultado productivo =
+// margen bruto − tenencia (= EI y EF valorizadas al mismo precio, el del corte).
+// Compras y cesiones de la campaña no entran (se registran a su precio del día).
+// En U$S: la EI a precio del corte se pasa al dólar del corte.
+// ═══════════════════════════════════════════════════════════════════════
+function valorConPeso328_(rodeo, cant, peso, fechaPrecio) {
+  cant = Number(cant) || 0; if (!cant) return 0;
+  const p = preciosValGet_(fechaPrecio);
+  const cat = (rodeo.categoria || '').toLowerCase().trim();
+  if (esPorCabezaSegunActividad_(cat, rodeo)) {
+    const precio = cat === 'toro' ? (p.toro||0) : cat === 'torito' ? (p.torito||0)
+      : cat === 'vaquillona venta madre' ? (p.vaquillona_venta_cab||0)
+      : cat === 'vaquillona' ? (p.vaquillona_cab||0) : (p.vaca||0);
+    return cant * precio;
+  }
+  const precioPorKg = cat === 'ternero' ? (p.ternero||0) : cat === 'ternera' ? (p.ternera||0)
+    : cat === 'vaquillona' ? (p.vaquillona||0) : cat === 'vaquillona venta' ? (p.vaquillona_venta||0)
+    : cat === 'novillito' ? (p.novillito||0) : cat === 'novillo' ? (p.novillo||0)
+    : cat === 'vaca venta' ? (p.vaca_venta||0) : 0;
+  if (peso && precioPorKg) return cant * peso * precioPorKg;
+  if (cat === 'vaquillona') return cant * (p.vaquillona_cab||0);
+  return 0;
+}
+function catTenencia328_(cat) {
+  const c = String(cat || '').toLowerCase().trim();
+  return c ? c.charAt(0).toUpperCase() + c.slice(1) : 'Sin categoría';
+}
+// heredado: {rodeo_id: cab} del cierre de la campaña anterior (fechaEI = su fecha_fin);
+// propios: Movimientos 'Saldo inicial' (no nacimientos) cargados en la campaña.
+function tenencia328_(heredado, rodeosArr, fechaEI, propios, fechaCorte, moneda) {
+  const porId = Object.fromEntries((rodeosArr || []).map(r => [String(r.rodeo_id), r]));
+  const filas = {};
+  let ini = 0, cor = 0;
+  const add = (r, cab, vIni, vCor) => {
+    const k = catTenencia328_(r.categoria);
+    const f = filas[k] || (filas[k] = { cat: k, cab: 0, ini: 0, cor: 0 });
+    f.cab += cab; f.ini += vIni; f.cor += vCor; ini += vIni; cor += vCor;
+  };
+  if (fechaEI) (rodeosArr || []).forEach(r => {
+    const cab = Math.max(0, Number((heredado || {})[String(r.rodeo_id)]) || 0);
+    if (!cab) return;
+    const vIni = convertirAMoneda_(valorizarRodeoAFecha_(r, cab, fechaEI), fechaEI, moneda);
+    const vCor = convertirAMoneda_(valorizarRodeoAFecha_(r, cab, fechaEI, fechaCorte, true), fechaCorte, moneda);
+    add(r, cab, vIni, vCor);
+  });
+  (propios || []).forEach(m => {
+    const r = porId[String(m.rodeo_destino_id)]; if (!r) return;
+    const cab = Number(m.cantidad) || 0; if (!cab) return;
+    const peso = Number(m.peso_prom_kg) || ultimaPesadaACorte_(r.rodeo_id, m.fecha || '') || pesoIngresoRodeoAFecha_(r.rodeo_id, m.fecha || '').peso;
+    const vIni = convertirAMoneda_(valorMovimientoEntrada_(m).total, m.fecha, moneda);
+    const vCor = convertirAMoneda_(valorConPeso328_(r, cab, peso, fechaCorte), fechaCorte, moneda);
+    add(r, cab, vIni, vCor);
+  });
+  const lista = Object.values(filas).sort((a, b) => Math.abs(b.cor - b.ini) - Math.abs(a.cor - a.ini));
+  return { ini, cor, ten: cor - ini, filas: lista, fechaEI, fechaCorte, moneda };
+}
+// Cuadro "¿De dónde sale el margen?" -- igual en los tres dashboards y en el Margen Bruto.
+function htmlTenencia328_(margen, t, moneda, titulo) {
+  if (!t) return '';
+  const fm = v => (v < 0 ? '-' : '') + fnMoneda_(Math.abs(v), moneda);
+  const prod = margen - t.ten;
+  const col = v => v >= 0 ? 'var(--green-text,var(--green))' : 'var(--red)';
+  const fIni = t.fechaEI ? fd(t.fechaEI) : 'el inicio';
+  let h = `<div class="panel" style="margin-bottom:16px">
+    <div class="panel-title">⚖ ¿De dónde sale el margen?${titulo ? ' — ' + titulo : ''}</div>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">Resultado productivo</div><div class="kpi-val" style="color:${col(prod)}">${fm(prod)}</div><div class="kpi-sub">lo que generó el trabajo: kilos, terneros, cabezas</div></div>
+      <div class="kpi"><div class="kpi-label">Resultado por tenencia</div><div class="kpi-val" style="color:${col(t.ten)}">${fm(t.ten)}</div><div class="kpi-sub">por tener la hacienda mientras cambiaba su precio</div></div>
+      <div class="kpi"><div class="kpi-label">Margen bruto</div><div class="kpi-val" style="color:${col(margen)}">${fm(margen)}</div><div class="kpi-sub">productivo + tenencia</div></div>
+    </div>
+    <div style="font-size:12px;color:var(--text2);margin-top:8px;line-height:1.5">ℹ <strong>Resultado por tenencia</strong>: la existencia inicial (las mismas cabezas y kilos) valorizada al precio del corte (${fd(t.fechaCorte)}) menos su valor al precio de inicio (${fIni}). Es lo que se ganó o perdió solo por tener la hacienda mientras cambiaba su precio. <strong>Resultado productivo</strong> = margen bruto − tenencia; es lo mismo que valorizar la existencia inicial y la final al mismo precio, el del corte, así queda solo lo que cambió en cabezas y kilos.${moneda === 'USD' ? ' En U$S la existencia inicial a precio del corte se pasa al dólar del corte; si la hacienda subió menos que el dólar, la tenencia da negativa.' : ''} Las compras y cesiones de la campaña no entran: se registran a su precio del día.</div>`;
+  if (t.filas.length) {
+    h += `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:var(--text2)">▸ Tenencia por categoría</summary>
+      <div class="tw" style="margin-top:6px"><table class="dt"><thead><tr><th>Categoría</th><th class="tc">Cab. EI</th><th class="tr">EI a precio de inicio</th><th class="tr">EI a precio del corte</th><th class="tr">Tenencia</th></tr></thead><tbody>`;
+    t.filas.forEach(f => { h += `<tr><td>${f.cat}</td><td class="tc">${fn(f.cab)}</td><td class="tr">${fnMoneda_(f.ini, moneda)}</td><td class="tr">${fnMoneda_(f.cor, moneda)}</td><td class="tr" style="color:${col(f.cor - f.ini)}"><strong>${fm(f.cor - f.ini)}</strong></td></tr>`; });
+    h += `<tr style="background:var(--bg2);font-weight:800"><td>Total</td><td class="tc">${fn(t.filas.reduce((a, f) => a + f.cab, 0))}</td><td class="tr">${fnMoneda_(t.ini, moneda)}</td><td class="tr">${fnMoneda_(t.cor, moneda)}</td><td class="tr" style="color:${col(t.ten)}">${fm(t.ten)}</td></tr>`;
+    h += `</tbody></table></div></details>`;
+  }
+  return h + `</div>`;
+}
+// ═══════════════════════════════════════════════════════════════════════
+// v328 -- KILOS PRODUCIDOS EN CRÍA (Crist, 07/12/2026). Mismo balance que Recría:
+// ventas + cesiones (destete) + EF − EI − reposición recibida − compras.
+// En Cría casi nadie se pesa: si el rodeo tiene pesada a esa fecha se usa; si no,
+// pesos de referencia (PESOS_REF_CRIA328_). Ternero al pie: 35 kg + 0,8 kg/día.
+// ═══════════════════════════════════════════════════════════════════════
+const PESOS_REF_CRIA328_ = { vaca: 450, 'vaca venta': 450, toro: 750, torito: 450, vaquillona1: 250, vaquillona2: 380, ternNac: 35, ternGdp: 0.8 };
+function pesoCria328_(rodeo, fecha) {
+  const R = PESOS_REF_CRIA328_;
+  const pz = ultimaPesadaACorte_(rodeo.rodeo_id, fecha);
+  if (pz) return { peso: pz, fuente: 'pesada' };
+  const cat = String(rodeo.categoria || '').toLowerCase().trim();
+  if (cat === 'ternero' || cat === 'ternera') {
+    const nac = (S.cache.movimientos || []).filter(m => esAltaPorParicion_(m) && String(m.rodeo_destino_id) === String(rodeo.rodeo_id) && (m.fecha || '') <= fecha);
+    let sc = 0, sd = 0;
+    nac.forEach(m => { const c = Number(m.cantidad) || 0; sc += c; sd += c * Math.max(0, (new Date(fecha) - new Date(m.fecha)) / 86400000); });
+    if (sc) return { peso: R.ternNac + R.ternGdp * (sd / sc), fuente: 'ref' };
+    const pi = pesoIngresoRodeoAFecha_(rodeo.rodeo_id, fecha).peso;
+    if (pi) return { peso: pi, fuente: 'ingreso' };
+    return { peso: 0, fuente: 'falta' };
+  }
+  const pIng = pesoIngresoRodeoAFecha_(rodeo.rodeo_id, fecha).peso; // peso real con que entró al rodeo
+  if (pIng) return { peso: pIng, fuente: 'ingreso' };
+  if (cat === 'vaquillona' || cat === 'vaquillona venta madre') {
+    const y = String(rodeo.nombre || '').match(/20(\d\d)/); // nacidas en primavera de ese año (≈ 1/9)
+    const edad = y ? (new Date(fecha) - new Date((2000 + Number(y[1])) + '-09-01')) / (365.25 * 86400000) : 2;
+    return { peso: edad >= 2 ? R.vaquillona2 : R.vaquillona1, fuente: 'ref' };
+  }
+  if (R[cat]) return { peso: R[cat], fuente: 'ref' };
+  return { peso: 0, fuente: 'falta' };
+}
+function kgCria328_(campanaId, corte, campoId) {
+  const campObj = (S.cache.campanas || []).find(c => String(c.campana_id) === String(campanaId));
+  if (!campObj) return null;
+  const activa = campObj.activa === true || String(campObj.activa).toUpperCase() === 'TRUE';
+  const fCorte = !activa && campObj.fecha_fin ? campObj.fecha_fin : (corte || today());
+  const rodeos = ((S.catalogs && S.catalogs.rodeos) || []).filter(r => normAct_(r.actividad) === 'cria' && (!campoId || String(r.campo_id) === String(campoId)));
+  const ids = new Set(rodeos.map(r => String(r.rodeo_id)));
+  const porId = Object.fromEntries(((S.catalogs && S.catalogs.rodeos) || []).map(r => [String(r.rodeo_id), r]));
+  const enCamp = (f, c) => (!activa || (f || '') <= fCorte) && campanaEfectiva_(f, c) === String(campanaId);
+  const movs = (S.cache.movimientos || []).filter(m => enCamp(m.fecha, m.campana_id));
+  const ventas = (S.cache.ventas || []).filter(v => enCamp(v.fecha_salida, v.campana_id) && ids.has(String(v.rodeo_id)));
+  const mort = (S.cache.mortandad || []).filter(m => enCamp(m.fecha, m.campana_id));
+  const ant = campanaAnteriorA_(campanaId);
+  const her = ant ? efCriaCampanaStockPorRodeo_(ant.campana_id) : {};
+  const saldos = movs.filter(m => m.tipo === 'Saldo inicial' && !esAltaPorParicion_(m) && ids.has(String(m.rodeo_destino_id)));
+  const stock = Object.assign({}, eiCriaCampana_(campanaId).stockPorRodeo);
+  movs.forEach(m => {
+    const c = Number(m.cantidad) || 0;
+    if (esAltaPorParicion_(m)) stock[String(m.rodeo_destino_id)] = (stock[String(m.rodeo_destino_id)] || 0) + c;
+    else if (m.tipo === 'Traslado en bloque' || m.tipo === 'Traslado individual') {
+      if (m.rodeo_origen_id) stock[String(m.rodeo_origen_id)] = (stock[String(m.rodeo_origen_id)] || 0) - c;
+      if (m.rodeo_destino_id) stock[String(m.rodeo_destino_id)] = (stock[String(m.rodeo_destino_id)] || 0) + c;
+    }
+  });
+  (S.cache.ventas || []).filter(v => enCamp(v.fecha_salida, v.campana_id)).forEach(v => { stock[String(v.rodeo_id)] = (stock[String(v.rodeo_id)] || 0) - (Number(v.cant_animales) || 0); });
+  mort.forEach(m => { if (esMortandadPorParicion_(m)) return; stock[String(m.rodeo_id)] = (stock[String(m.rodeo_id)] || 0) - (Number(m.cantidad) || 1); });
+  const k = { ef: 0, ei: 0, ventas: 0, cesEnv: 0, repos: 0, compras: 0, faltan: [], cabPesada: 0, cabRef: 0, usados: {} };
+  const pesoEI = {};
+  const usar = (r, cab, f, lado) => {
+    const p = pesoCria328_(r, f);
+    // un animal adulto no pierde kilos por cambiar de fecha: si en la EF el rodeo no tiene pesada
+    // y la referencia da menos que el peso con que se lo tomó en la EI, se usa el de la EI
+    if (lado === 'EF' && p.fuente !== 'pesada' && pesoEI[r.rodeo_id] > p.peso && !/^terner/.test(String(r.categoria || '').toLowerCase())) { p.peso = pesoEI[r.rodeo_id]; p.fuente = 'ei'; }
+    if (lado === 'EI') pesoEI[r.rodeo_id] = p.peso;
+    if (!p.peso) { k.faltan.push(lado + ' ' + r.nombre + ' (' + fn(cab) + ' cab.)'); return 0; }
+    if (p.fuente === 'pesada') k.cabPesada += cab; else k.cabRef += cab;
+    if (lado === 'EF' && p.fuente !== 'pesada') k.usados[r.nombre] = Math.round(p.peso);
+    return cab * p.peso;
+  };
+  rodeos.forEach(r => {
+    const cEI = Math.max(0, her[String(r.rodeo_id)] || 0); if (cEI && ant) k.ei += usar(r, cEI, ant.fecha_fin, 'EI');
+    const cEF = Math.max(0, stock[String(r.rodeo_id)] || 0); if (cEF) k.ef += usar(r, cEF, fCorte, 'EF');
+  });
+  saldos.forEach(m => { const r = porId[String(m.rodeo_destino_id)]; const c = Number(m.cantidad) || 0; k.ei += Number(m.peso_prom_kg) ? c * Number(m.peso_prom_kg) : (r ? usar(r, c, m.fecha, 'Saldo inicial') : 0); });
+  ventas.forEach(v => { const kg = Number(v.peso_campo_kg) || 0; if (kg) k.ventas += kg; else { const r = porId[String(v.rodeo_id)]; if (r) k.ventas += usar(r, Number(v.cant_animales) || 0, v.fecha_salida, 'Venta'); } });
+  const esTr = m => m.tipo === 'Traslado en bloque' || m.tipo === 'Traslado individual';
+  movs.filter(m => esTr(m) && ids.has(String(m.rodeo_origen_id)) && !ids.has(String(m.rodeo_destino_id))).forEach(m => {
+    const r = porId[String(m.rodeo_origen_id)]; const c = Number(m.cantidad) || 0;
+    k.cesEnv += Number(m.peso_prom_kg) ? c * Number(m.peso_prom_kg) : (r ? usar(r, c, m.fecha, 'Cesión') : 0);
+  });
+  movs.filter(m => esTr(m) && ids.has(String(m.rodeo_destino_id)) && !ids.has(String(m.rodeo_origen_id))).forEach(m => {
+    const r = porId[String(m.rodeo_destino_id)]; const c = Number(m.cantidad) || 0;
+    k.repos += Number(m.peso_prom_kg) ? c * Number(m.peso_prom_kg) : (r ? usar(r, c, m.fecha, 'Recibidos') : 0);
+  });
+  k.kg = k.ventas + k.cesEnv + k.ef - k.ei - k.repos - k.compras;
+  k.fCorte = fCorte;
+  return k;
+}
+function htmlKgCria328_(k, costoProd, margen, moneda, ha) {
+  if (!k) return '';
+  const R = PESOS_REF_CRIA328_;
+  const costoKg = k.kg > 0 ? costoProd / k.kg : null, margenKg = k.kg > 0 ? margen / k.kg : null, kgHa = ha > 0 ? k.kg / ha : null;
+  const usados = Object.entries(k.usados);
+  return `<div class="panel">
+    <div class="panel-title">📊 Producción de la campaña — kilos producidos en Cría</div>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-icon">⚖</div><div class="kpi-label">Kg producidos</div><div class="kpi-val">${fn(Math.round(k.kg))} kg</div><div class="kpi-sub">con pesos de referencia donde no hay pesada</div></div>
+      ${kgHa !== null ? `<div class="kpi"><div class="kpi-icon">🌾</div><div class="kpi-label">Kg producidos / ha</div><div class="kpi-val">${fn(kgHa, 0)} kg</div></div>` : ''}
+      ${costoKg !== null ? `<div class="kpi"><div class="kpi-icon">💲</div><div class="kpi-label">Costo / kg producido</div><div class="kpi-val">${fnMoneda_(costoKg, moneda)}</div><div class="kpi-sub">alimentación + veterinaria + sueldos + honorarios</div></div>` : ''}
+      ${margenKg !== null ? `<div class="kpi"><div class="kpi-icon">${margenKg >= 0 ? '📈' : '📉'}</div><div class="kpi-label">Margen / kg producido</div><div class="kpi-val ${margenKg >= 0 ? 'kpi-pos' : 'kpi-neg'}">${fnMoneda_(margenKg, moneda)}</div></div>` : ''}
+    </div>
+    <details style="margin-top:10px"><summary style="cursor:pointer;font-size:12px;color:var(--text2)">▸ Cómo se calculan los kilos y qué pesos se usaron${k.faltan.length ? ` <span style="color:var(--red);font-weight:600">· ⚠ ${k.faltan.length} sin peso (no suman)</span>` : ''}</summary>
+      <div class="tw" style="margin-top:6px"><table class="dt"><tbody>
+        <tr><td>+ Ventas (kg campo)</td><td class="tr">${fn(Math.round(k.ventas))} kg</td></tr>
+        <tr><td>+ Cesiones a Recría y Terminación (destete)</td><td class="tr">${fn(Math.round(k.cesEnv))} kg</td></tr>
+        <tr><td>+ Existencia final</td><td class="tr">${fn(Math.round(k.ef))} kg</td></tr>
+        <tr><td>− Existencia inicial</td><td class="tr">${fn(Math.round(k.ei))} kg</td></tr>
+        <tr><td>− Recibidos de otras actividades (reposición)</td><td class="tr">${fn(Math.round(k.repos))} kg</td></tr>
+        <tr style="background:var(--bg2);font-weight:800"><td>= Kg producidos</td><td class="tr">${fn(Math.round(k.kg))} kg</td></tr>
+      </tbody></table></div>
+      <div style="font-size:12px;color:var(--text2);margin-top:8px"><strong>Pesos de referencia usados (animales sin pesada)</strong></div>
+      <div class="tw"><table class="dt"><tbody>
+        <tr><td>Vaca / vaca venta</td><td class="tr">${R.vaca} kg</td></tr>
+        <tr><td>Toro</td><td class="tr">${R.toro} kg</td></tr>
+        <tr><td>Torito</td><td class="tr">${R.torito} kg</td></tr>
+        <tr><td>Vaquillona de 1 año</td><td class="tr">${R.vaquillona1} kg</td></tr>
+        <tr><td>Vaquillona de 2 años o más</td><td class="tr">${R.vaquillona2} kg</td></tr>
+        <tr><td>Ternero al pie</td><td class="tr">${R.ternNac} kg al nacer + ${String(R.ternGdp).replace('.', ',')} kg por día de vida</td></tr>
+      </tbody></table></div>
+      <div style="font-size:11px;color:var(--text3);margin-top:4px">Orden: 1) la última pesada del rodeo a esa fecha; 2) el peso con que los animales entraron al rodeo (destete o cesión pesada); 3) el peso de referencia. Un rodeo adulto sin pesada no baja del peso con que se lo tomó en la existencia inicial. Edad de la vaquillona: por el año que figura en el nombre del rodeo (nacidas en primavera; 2 años o más → peso adulto). Edad del ternero: promedio de las fechas de nacimiento del rodeo. Cabezas con pesada: ${fn(k.cabPesada)} · con peso de referencia: ${fn(k.cabRef)}. Los muertos no suman kilos.${usados.length ? ' Peso usado en la existencia final (rodeos sin pesada): ' + usados.map(([n, p]) => n + ' ' + fn(p) + ' kg').join(' · ') + '.' : ''}</div>
+      ${k.faltan.length ? `<div style="font-size:12px;color:var(--red);margin-top:6px">Sin peso: ${k.faltan.join(' · ')}</div>` : ''}
+    </details>
+  </div>`;
 }
 // Mismo criterio que metodoValorizacion_, pero mirando el precio vigente A
 // UNA FECHA dada (no siempre "hoy") — para que la etiqueta ("por kg"/"por
@@ -4390,6 +4599,12 @@ function buildDashboard() {
     </div>
     <div style="font-size:32px;font-weight:800;color:${margenColor}">${margen>=0?'':'-'}${fnMoneda_(Math.abs(margen),_criaMoneda)}</div>
   </div>`;
+  // v328 -- productivo + tenencia (Crist, 07/12/2026)
+  try {
+    const ten328 = tenencia328_(eiHeredadoStockPorRodeo, rodeosCriaFilt, campAnteriorObj ? campAnteriorObj.fecha_fin : null, saldosIniciales, fechaValoracionCampSelec, _criaMoneda);
+    h += htmlTenencia328_(margen, ten328, _criaMoneda, 'Cría');
+    S._tenCria328 = { margen, ten: ten328.ten, moneda: _criaMoneda };
+  } catch (e) { console.warn('tenencia Cría', e); }
 
   if (margenPorHa !== null || camposCriaSinHa) {
     h += `<div style="background:var(--bg2);border-radius:10px;padding:14px 20px;display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
@@ -4400,6 +4615,12 @@ function buildDashboard() {
       <div style="font-size:24px;font-weight:800;color:${margenColor}">${margenPorHa!==null?(margenPorHa>=0?'':'-')+fnMoneda_(Math.abs(margenPorHa),_criaMoneda):'—'}</div>
     </div>`;
   }
+
+  // v328 -- kilos producidos en Cría (pesos de referencia donde no hay pesada)
+  try {
+    const k328 = kgCria328_(campSelec, corteCria, campSelecField);
+    h += htmlKgCria328_(k328, totalAlim + totalVeter + totalSueldosCria + totalSueldosCria_hv, margen, _criaMoneda, haCria);
+  } catch (e) { console.warn('kg Cría', e); }
 
   // ── Detalle stock valorizado (EF) ─────────────────────────────────────────
   if (stockDetalleRows.length) {
@@ -4877,7 +5098,8 @@ function kgProducidosMB324_(campObj, corte) {
       S.page = sv.page; S.rcDashCampana = sv.rc; S._corteRecria = sv.cr; S._dashEngCampana = sv.ec; S._dashEngCampo = sv.eo; S._corteEng = sv.ce; S._resultRecria = sv.rr; S._resultEng = sv.re;
     }
   }
-  return { recria: S._kgProd320[kR], terminacion: S._kgProd320[kT] };
+  let cria = null; try { const k = kgCria328_(campObj.campana_id, corte, ''); cria = k ? k.kg : null; } catch (e) { console.warn('kg Cría', e); } // v328
+  return { cria, recria: S._kgProd320[kR], terminacion: S._kgProd320[kT] };
 }
 // Cabezas que pasaron por la actividad en la campaña = existencia final + vendidas + cedidas + muertas
 // (= existencia inicial + nacimientos + compras + recibidas). Crist: el gasto es de lo que hay MÁS lo que se fue.
@@ -10275,6 +10497,10 @@ function buildRecriaDashboard() {
       <div style="font-size:32px;font-weight:800;color:${margenCampanaRec>=0?'var(--green)':'var(--red)'}">${margenCampanaRec>=0?'':'-'}${fnMoneda_(Math.abs(margenCampanaRec),moneda)}</div>
     </div>
   </div>`;
+  // v328 -- productivo + tenencia (Crist, 07/12/2026)
+  try {
+    h += htmlTenencia328_(margenCampanaRec, tenencia328_(heredadoStockPorRodeoRec, rodeosRecCampanaArr, campAnteriorObjRec ? campAnteriorObjRec.fecha_fin : null, propiosEIRec, fechaValorEFRec, moneda), moneda, 'Recría');
+  } catch (e) { console.warn('tenencia Recría', e); }
 
   // v311 -- KILOS PRODUCIDOS EN LA CAMPAÑA (Crist, 05/12/2026: "hacelo por campaña").
   // Balance de kilos: lo que salió (ventas, cesiones a Terminación, reposición a
@@ -13553,6 +13779,10 @@ function buildEngordeDashboard_(rodeosEng, fm) {
     </div>
     <div style="font-size:32px;font-weight:800;color:${margenColor}">${margen>=0?'':'-'}${fnMoneda_(Math.abs(margen),moneda)}</div>
   </div>`;
+  // v328 -- productivo + tenencia (Crist, 07/12/2026)
+  try {
+    h += htmlTenencia328_(margen, tenencia328_(heredadoStockTerm_, rodeosEngFilt, campAnteriorTerm_ ? campAnteriorTerm_.fecha_fin : null, propiosEITerm_, fechaValorEFTerm_, moneda), moneda, 'Terminación');
+  } catch (e) { console.warn('tenencia Terminación', e); }
 
   // ── RESUMEN DE ALIMENTOS CONSUMIDOS EN EL PERÍODO ────────────────────
   // Agrupa los consumos de categoría "Alimentación" por producto (mismo
@@ -16128,8 +16358,14 @@ function calcMargenCriaCampana_(campanaId, corte) {
 
   const ars = calcEnMoneda('ARS');
   const usd = calcEnMoneda('USD');
+  // v328 -- resultado por tenencia y kilos producidos
+  const tenA = tenencia328_(eiHeredadoStockPorRodeo, rodeosCria, campAnteriorObj ? campAnteriorObj.fecha_fin : null, saldosIniciales, fechaValoracionCampSelec, 'ARS');
+  const tenU = tenencia328_(eiHeredadoStockPorRodeo, rodeosCria, campAnteriorObj ? campAnteriorObj.fecha_fin : null, saldosIniciales, fechaValoracionCampSelec, 'USD');
+  usd.ten = tenU.ten;
+  let kg328 = null; try { kg328 = kgCria328_(campanaId, corteCria, ''); } catch (e) { console.warn('kg Cría', e); }
 
   return {
+    ten: tenA.ten, tenUSD: tenU.ten, tenDet: { ARS: tenA, USD: tenU }, kgCria: kg328,
     ing: ars.ing, eg: ars.eg, margen: ars.margen, ingUSD: usd.ing, egUSD: usd.eg, margenUSD: usd.margen,
     usd: usd, // v320 -- detalle en U$S (transferencias internas del consolidado)
     ingVentas: ars.ingVentas, ingCesiones: ars.ingCesiones, ef: ars.ef,
@@ -16319,8 +16555,12 @@ function calcMargenRecriaCampana_(campanaId, corte) {
 
   const ars = calcEnMoneda('ARS');
   const usd = calcEnMoneda('USD');
+  const tenA = tenencia328_(heredadoStockPorRodeo, rodeosRecArr, campAnteriorObj ? campAnteriorObj.fecha_fin : null, propiosEI, fechaValorEF, 'ARS'); // v328
+  const tenU = tenencia328_(heredadoStockPorRodeo, rodeosRecArr, campAnteriorObj ? campAnteriorObj.fecha_fin : null, propiosEI, fechaValorEF, 'USD');
+  usd.ten = tenU.ten;
 
   return {
+    ten: tenA.ten, tenUSD: tenU.ten, tenDet: { ARS: tenA, USD: tenU },
     ing: ars.ing, eg: ars.eg, margen: ars.margen, ingUSD: usd.ing, egUSD: usd.eg, margenUSD: usd.margen,
     usd: usd, // v320
     ingVentas: ars.ingVentas, ingCesEng: ars.ingCesEng, ingReposicionACria: ars.ingReposicionACria, ef: ars.ef,
@@ -16490,8 +16730,12 @@ function calcMargenTerminacionCampana_(campanaId, corte) {
 
   const ars = calcEnMoneda('ARS');
   const usd = calcEnMoneda('USD');
+  const tenA = tenencia328_(heredadoStockTerm, rodeosEng, campAnteriorTerm ? campAnteriorTerm.fecha_fin : null, propiosEITerm, fechaValorEFTerm, 'ARS'); // v328
+  const tenU = tenencia328_(heredadoStockTerm, rodeosEng, campAnteriorTerm ? campAnteriorTerm.fecha_fin : null, propiosEITerm, fechaValorEFTerm, 'USD');
+  usd.ten = tenU.ten;
 
   return {
+    ten: tenA.ten, tenUSD: tenU.ten, tenDet: { ARS: tenA, USD: tenU },
     ing: ars.ing, eg: ars.eg, margen: ars.margen, ingUSD: usd.ing, egUSD: usd.eg, margenUSD: usd.margen,
     usd: usd, // v320
     ingVentas: ars.ingVentas, ef: ars.ef,
@@ -17021,6 +17265,29 @@ function buildMargenBruto() {
     <div style="font-size:11px;color:var(--text3);margin-top:6px">Lo que una actividad le cede a otra es ingreso de una y egreso de la otra: en el consolidado se cancela y no cambia la utilidad. Cada actividad lo sigue mostrando en su detalle.${conPctTotal?'':' % de margen del consolidado = utilidad / ingresos consolidados.'}</div>${notaUSD320_}`;
     return t;
   }
+  // v328 -- ¿De dónde sale el margen? Resultado productivo + resultado por tenencia, por actividad.
+  const tenMB328_ = d => moneda === 'USD' ? (Number(d && d.tenUSD) || 0) : (Number(d && d.ten) || 0);
+  const tenActs328 = [
+    { nombre: 'Cría', emoji: '🐄', m: rCria.margen, mU: rCria.margenUSD, t: tenMB328_(rCria.detalle) },
+    { nombre: 'Recría', emoji: '🌱', m: rRec.margen, mU: rRec.margenUSD, t: tenMB328_(rRec.detalle) },
+    { nombre: 'Terminación', emoji: '🏭', m: rEng.margen, mU: rEng.margenUSD, t: tenMB328_(rEng.detalle) },
+  ];
+  const tenTot328 = tenActs328.reduce((a, x) => a + x.t, 0);
+  const fechaEIMB328_ = (() => { const an = campanaAnteriorA_(campSelecMB); return an && an.fecha_fin ? fd(an.fecha_fin) : 'el inicio de la campaña'; })();
+  function tablaTenencia328_() {
+    const fmS = v => (v < 0 ? '-' : '') + (moneda === 'USD' ? 'U$D ' : '$ ') + fn(Math.round(Math.abs(v)));
+    const col = v => v >= 0 ? 'var(--green-text)' : 'var(--red-text)';
+    let t = `<table class="dt"><thead><tr><th>Actividad</th><th class="tc">Resultado productivo</th><th class="tc">Resultado por tenencia</th><th class="tc">Margen bruto</th><th class="tc">% del margen por tenencia</th></tr></thead><tbody>`;
+    const fila = (lbl, mg, tn, est) => {
+      const pr = mg - tn;
+      return `<tr${est ? ' style="background:var(--bg2);font-weight:800"' : ''}><td style="font-weight:600">${lbl}</td><td class="tc" style="color:${col(pr)}">${fmS(pr)}</td><td class="tc" style="color:${col(tn)}">${fmS(tn)}</td><td class="tc" style="font-weight:700;color:${col(mg)}">${fmS(mg)}</td><td class="tc">${mg !== 0 ? (tn / Math.abs(mg) * 100).toFixed(1) + '%' : '—'}</td></tr>`;
+    };
+    tenActs328.forEach(x => { t += fila(x.emoji + ' ' + x.nombre, moneda === 'USD' ? x.mU : x.m, x.t); });
+    t += fila('Total consolidado', moneda === 'USD' ? marTotalUSD : marTotal, tenTot328, true);
+    t += `</tbody></table>
+      <div style="font-size:12px;color:var(--text2);margin-top:8px;line-height:1.5">ℹ <strong>Resultado por tenencia</strong>: lo que se ganó o perdió solo por tener la hacienda mientras cambiaba su precio. Es la existencia inicial (las mismas cabezas y kilos) valorizada al precio del corte (${fd(fechaStockGlobal_)}) menos su valor al precio de inicio (${fechaEIMB328_}). <strong>Resultado productivo</strong> = margen bruto − tenencia: lo que generó el trabajo (kilos, terneros, cabezas); es lo mismo que valorizar la existencia inicial y la final al mismo precio, el del corte.${moneda === 'USD' ? ' En U$S la existencia inicial a precio del corte se pasa al dólar del corte: si la hacienda subió menos que el dólar, la tenencia da negativa.' : ''} Las compras y cesiones de la campaña no entran (se registran a su precio del día); las transferencias internas no cambian estos números.</div>`;
+    return t;
+  }
   // Formateador para los totales/subtotales principales: en modo U$S usa el
   // valor YA CONVERTIDO por transacción (vUSD) directo, sin volver a convertir
   // — a diferencia de fmMB(), que asume que el valor que recibe está en ARS y
@@ -17239,6 +17506,10 @@ function buildMargenBruto() {
     h += `<div class="panel">
       <div class="panel-title">📋 Resumen por actividad</div>
       ${tablaActs320_(acts, false)}
+    </div>`;
+    h += `<div class="panel">
+      <div class="panel-title">⚖ ¿De dónde sale el margen? Resultado productivo y por tenencia</div>
+      ${tablaTenencia328_()}
     </div>`;
 
     h += `<div style="display:grid;grid-template-columns:1.3fr 1fr;gap:16px;margin-bottom:20px;align-items:stretch">
@@ -17511,6 +17782,9 @@ function buildMargenBruto() {
       `En cuanto a la hacienda, ${tendenciaTxt}, con ${fn(pariVivosTot)} nacimientos vivos registrados en el período${pariMuertosTot>0?` (y ${fn(pariMuertosTot)} nacidos muertos)`:''}.`,
       sanidadTxt,
     ];
+    // v328 -- productivo vs. tenencia
+    { const mgT = moneda === 'USD' ? marTotalUSD : marTotal, prT = mgT - tenTot328, fmS = v => (moneda === 'USD' ? 'U$D ' : '$ ') + fn(Math.round(Math.abs(v)));
+      bulletsAnalisis.splice(2, 0, `De la utilidad, ${prT >= 0 ? '' : 'un resultado negativo de '}${fmS(prT)} es resultado productivo (lo que generó el trabajo: kilos, terneros y cabezas) y ${tenTot328 >= 0 ? fmS(tenTot328) + ' es resultado por tenencia' : 'la tenencia restó ' + fmS(tenTot328)} (${tenTot328 >= 0 ? 'lo que se valorizó' : 'lo que perdió valor'} la hacienda que ya teníamos al inicio por la variación de su precio${moneda === 'USD' ? ' medido en dólares' : ''}).`); }
     if (gdpTxt) bulletsAnalisis.push(gdpTxt.trim());
 
     h += `<div class="panel" style="background:linear-gradient(135deg,var(--bg2),var(--bg))">
@@ -17551,7 +17825,9 @@ function buildMargenBruto() {
           margenPctOtra: U ? pct(r.margen, r.ing) : pct(r.margenUSD, r.ingUSD),
           utilOtra: U ? r.margen : r.margenUSD,
           eiCab: Number(d.eiCab) || 0, efCab: Number(d.efCab) || 0, ventasCab: Number(d.ventasCab) || 0, cesEnvCab: Number(d.cesEnvCab) || 0, cesRecCab: Number(d.cesRecCab) || 0, mortCab: Number(d.mortCab) || 0,
-          eiVal: val(d,'ei'), efVal: val(d,'ef'), cabManejadas: cabezasManejadas324_(d), det: det[k] };
+          eiVal: val(d,'ei'), efVal: val(d,'ef'), cabManejadas: cabezasManejadas324_(d), det: det[k],
+          ten: U ? (Number(d.tenUSD) || 0) : (Number(d.ten) || 0), tenOtra: U ? (Number(d.ten) || 0) : (Number(d.tenUSD) || 0) }; // v328
+        acts[k].prod = acts[k].util - acts[k].ten;
         acts[k].costo = det[k].alim + det[k].vet + det[k].sueldos + det[k].hon;
       });
       // Alimentación por tipo (en la moneda elegida, por transacción)
@@ -17616,12 +17892,14 @@ function buildMargenBruto() {
           sumaIng: U ? ingTotalUSD : ingTotal, sumaEg: U ? egTotalUSD : egTotal, internas: U ? internasUSD : internasARS,
           internasDet: { criaRec: val(rCria.detalle,'ingCesiones'), recTerm: val(rRec.detalle,'ingCesEng'), repos: val(rRec.detalle,'ingReposicionACria') } },
         acts,
+        tenencia: { ten: acts.cria.ten + acts.recria.ten + acts.term.ten, prod: utC - (acts.cria.ten + acts.recria.ten + acts.term.ten), fechaEI: (campanaAnteriorA_(campSelecMB) || {}).fecha_fin || (campSelecObjMB && campSelecObjMB.fecha_inicio), fechaCorte: fechaStockGlobal_ }, // v328
         hacienda: { eiCab: eiCabTotal, efCab: efCabTotal, eiVal: acts.cria.eiVal + acts.recria.eiVal + acts.term.eiVal, efVal: acts.cria.efVal + acts.recria.efVal + acts.term.efVal,
           nac: (rCria.detalle.nacCab || 0), ventasCab: vts.reduce((a, v) => a + (Number(v.cant_animales) || 0), 0), mortCab: mortTot, cesiones: (rCria.detalle.cesRecCab || 0) + (rRec.detalle.cesRecCab || 0) + (rEng.detalle.cesRecCab || 0),
           stockCat: (stockCatRows || []).map(r => [r.categoria, r.sf]), ventasCat: (ventasCatRows || []).map(r => [r.categoria, r.ventas]),
           ventasKg, ventasVal: det.cria.ingVentas + det.recria.ingVentas + det.term.ingVentas, novillos: { cab: novCab, kgProm: novCab ? novKg / novCab : null } },
         costos: { alimTipo: Object.values(alimTipo).sort((a, b) => b.total - a.total).map(t => ({ tipo: t.tipo, total: t.total, cria: t.cria, recria: t.recria, term: t.term, productos: Object.entries(t.productos).sort((a, b) => b[1] - a[1]) })) },
         carne: {
+          cria: { kg: kgP.cria, ref: PESOS_REF_CRIA328_ }, // v328
           recria: { kg: kgP.recria, kgCab: kgP.recria && ((acts.recria.eiCab + acts.recria.efCab) / 2) ? kgP.recria / ((acts.recria.eiCab + acts.recria.efCab) / 2) : null },
           term: { kg: kgP.terminacion, kgCab: kgP.terminacion && ((acts.term.eiCab + acts.term.efCab) / 2) ? kgP.terminacion / ((acts.term.eiCab + acts.term.efCab) / 2) : null,
             gdp: gdpPromRep, gdpCorrales: gdpsRep.length, corrales: rodeosEngGDP.length, conv: convTermPonderada, costoKgMS: costoKgMSTermPonderado != null ? (U ? (tcFin ? costoKgMSTermPonderado / Number(tcFin.valor || tcFin) : null) : costoKgMSTermPonderado) : null },
@@ -17734,6 +18012,7 @@ function buildMargenBruto() {
       { nombre:'Terminación', emoji:'🏭', ing:rEng.ing, eg:rEng.eg, margen:rEng.margen, ingUSD:rEng.ingUSD, egUSD:rEng.egUSD, margenUSD:rEng.margenUSD },
     ].sort((a,b)=>b.margen-a.margen);
     h += `<div class="panel"><div class="panel-title">📊 Resultado por actividad</div>${tablaActs320_(acts, true)}</div>`;
+    h += `<div class="panel"><div class="panel-title">⚖ ¿De dónde sale el margen? Resultado productivo y por tenencia</div>${tablaTenencia328_()}</div>`;
 
     if (mortTot>0 || mortResMB320_.tot.nacMuertos) {
       const M = mortResMB320_.muertes;
@@ -17803,14 +18082,14 @@ function buildMargenBruto() {
       <div class="tw"><table class="dt"><thead><tr><th>Actividad</th><th class="tr">Cabezas que pasaron por la actividad</th><th class="tr">Costo por cabeza</th><th class="tr">Kg producidos</th><th class="tr">Costo por kg producido</th><th class="tr">Utilidad por kg producido</th></tr></thead><tbody>
         ${ACTS_.map((a,i) => {
           const cab = cabezasManejadas324_(a.d);
-          const kg = a.k==='cria' ? null : (a.k==='recria' ? kgMB_.recria : kgMB_.terminacion);
+          const kg = a.k==='cria' ? kgMB_.cria : (a.k==='recria' ? kgMB_.recria : kgMB_.terminacion); // v328 -- Cría con pesos de referencia
           const margenA = moneda==='USD' ? [rCria,rRec,rEng][i].margenUSD : [rCria,rRec,rEng][i].margen;
           const sinKg = a.k==='cria' ? 'se mide en kg de ternero al destete' : 'sin pesadas suficientes para calcular';
           return `<tr><td style="font-weight:600">${a.n}</td><td class="tr">${fn(cab)}</td><td class="tr">${cab>0?fmMBCosto_(rub[i].tot/cab):'—'}</td>
             <td class="tr">${kg>0?fn(Math.round(kg)):'—'}</td><td class="tr">${kg>0?fmMBCosto_(rub[i].tot/kg):sinKg}</td><td class="tr">${kg>0?fmMBCosto_(margenA/kg):'—'}</td></tr>`;
         }).join('')}
       </tbody></table></div>
-      <div style="font-size:11px;color:var(--text3);margin-top:6px">Cabezas que pasaron por la actividad = existencia final + vendidas + cedidas a otra actividad + muertas (es lo mismo que existencia inicial + nacimientos + compras + recibidas). Costo = alimentación + veterinaria + sueldos + honorarios (sin la hacienda). Kg producidos = el balance de kilos del panel "Producción de la campaña" de cada Dashboard, con esta misma campaña y fecha de corte. En Cría la producción se mide en kg de ternero al destete.</div>
+      <div style="font-size:11px;color:var(--text3);margin-top:6px">Cabezas que pasaron por la actividad = existencia final + vendidas + cedidas a otra actividad + muertas (es lo mismo que existencia inicial + nacimientos + compras + recibidas). Costo = alimentación + veterinaria + sueldos + honorarios (sin la hacienda). Kg producidos = el balance de kilos del panel "Producción de la campaña" de cada Dashboard, con esta misma campaña y fecha de corte. En Cría, donde casi no hay pesadas, se usa la pesada si existe, si no el peso con que los animales entraron al rodeo y, si tampoco, pesos de referencia: vaca 450 kg, toro 750 kg, torito 450 kg, vaquillona 250 kg (1 año) o 380 kg (2 años o más), ternero al pie 35 kg + 0,8 kg por día de vida.</div>
     </div>`;
 
     // Consumos por producto y actividad (Alimentación agrupada por tipo; Veterinaria aparte)
@@ -19537,6 +19816,39 @@ function buildInformeDirectorioHtml_(D) {
     addPage('Resultado económico', title, body);
   })();
 
+  // =================================================================== 4b. PRODUCTIVO Y TENENCIA (v328)
+  (function () {
+    var TN = D.tenencia;
+    if (!TN) return;
+    var ten = num(TN.ten), prod = num(TN.prod);
+    var tb = '<table class="t"><tr><th>Actividad</th><th>Resultado productivo</th><th>Resultado por tenencia</th><th>Utilidad</th></tr>';
+    ACTS.forEach(function (a) {
+      var x = act(a[0]), pr = num(x.util) - num(x.ten);
+      tb += '<tr><td><b>' + a[1] + '</b></td><td' + (pr < 0 ? ' style="color:' + TC + ';"' : '') + '>' + tab(pr) + '</td><td' + (num(x.ten) < 0 ? ' style="color:' + TC + ';"' : '') + '>' + tab(x.ten) + '</td><td><b>' + tab(x.util) + '</b></td></tr>';
+    });
+    tb += '<tr class="tot"><td>Total consolidado</td><td>' + tab(prod) + '</td><td>' + tab(ten) + '</td><td>' + tab(cons.util) + '</td></tr></table>';
+    var cols = { cria: DG2, recria: DG, term: OL };
+    var steps = ACTS.map(function (a) {
+      var x = act(a[0]), v = num(x.util) - num(x.ten);
+      return { label: a[1], sub: 'productivo', v: v, kind: 'delta', color: v < 0 ? TC2 : cols[a[0]], txt: chartV(v) };
+    });
+    steps.push({ label: 'Resultado\nproductivo', v: prod, kind: 'abs', color: prod < 0 ? TC2 : DG, txt: chartV(prod) });
+    steps.push({ label: 'Tenencia', sub: ten >= 0 ? 'suba de precio' : 'baja vs. dólar', v: ten, kind: 'delta', color: ten < 0 ? TC2 : GD, txt: chartV(ten) });
+    steps.push({ label: 'Utilidad', sub: 'consolidada', v: num(cons.util), kind: 'abs', color: num(cons.util) < 0 ? TC2 : TC, labelColor: TC, txt: chartV(cons.util) });
+    var wf = waterfall(steps, 470, 380, 40, 315, 52, 6);
+    var share = num(cons.util) ? prod / Math.abs(num(cons.util)) * 100 : null;
+    var expl = '<div class="callout" style="margin-top:14px;"><b>Cómo se lee.</b> El <b>resultado por tenencia</b> es lo que se ganó o perdió solo por tener la hacienda mientras cambiaba su precio: la existencia inicial (las mismas cabezas y kilos) valorizada al precio del corte' + (TN.fechaCorte ? ' (' + dmy(TN.fechaCorte) + ')' : '') + ' menos su valor al precio de inicio' + (TN.fechaEI ? ' (' + dmy(TN.fechaEI) + ')' : '') + '. El <b>resultado productivo</b> es la utilidad menos la tenencia: lo que generó el trabajo en kilos, terneros y cabezas. Es lo mismo que valorizar la existencia inicial y la final al mismo precio, el del corte.' +
+      (USD ? ' En dólares la existencia inicial a precio del corte se pasa al dólar del corte: si la hacienda subió menos que el dólar, la tenencia da negativa.' : '') + '</div>';
+    var ej = '<div class="note" style="margin-top:10px;">Ejemplo: 100 vacas a $1.000.000 al inicio; al corte hay 110 y valen $1.300.000. Utilidad $43 M = tenencia $30 M (las 100 vacas que ya estaban valen más) + productivo $13 M (las 10 vacas nuevas al precio del corte).</div>';
+    var body = '<div class="row"><div class="col" style="width:640px;"><div class="lbl">Utilidad por actividad, separada en productivo y tenencia · ' + (USD ? 'U$S' : 'pesos') + '</div>' + tb + expl + ej + '</div>' +
+      '<div class="col" style="flex:1;"><div class="lbl">De la producción a la utilidad · ' + chartUnit + '</div>' + wf + '</div></div>';
+    var title;
+    if (prod >= 0 && ten >= 0) title = big(prod) + ' de la utilidad' + (has(share) ? ' (' + pct(share, 0) + ')' : '') + ' es resultado productivo; la suba de precio de la hacienda que ya teníamos suma ' + big(ten);
+    else if (prod >= 0) title = 'El resultado productivo es ' + big(prod) + (USD ? ' en dólares' : '') + '; la tenencia resta ' + big(-ten) + (USD ? ' porque la hacienda subió menos que el dólar' : ' por la baja de precio de la hacienda');
+    else title = 'El resultado productivo es negativo (' + big(prod) + '); la tenencia ' + (ten >= 0 ? 'suma ' + big(ten) : 'resta ' + big(-ten));
+    addPage('Resultado económico', title, body);
+  })();
+
   // =================================================================== 5. DETALLE INGRESOS Y EGRESOS
   (function () {
     var C_EXF = DG, C_VTA = TC, C_TR = GD2, C_EXI = DG, C_ALI = OL, C_VET = TC2, C_SUE = GD, C_HON = GY, C_COM = BL;
@@ -19724,16 +20036,17 @@ function buildInformeDirectorioHtml_(D) {
   (function () {
     var res = (USD ? 'utilidad' : 'margen');
     var Res = (USD ? 'Utilidad' : 'Margen');
-    var info = [['recria', 'Recría', DG], ['term', 'Terminación', OL]].map(function (a) {
+    var info = [['cria', 'Cría', DG2], ['recria', 'Recría', DG], ['term', 'Terminación', OL]].map(function (a) {
       var c = CA[a[0]] || {}, x = act(a[0]);
       var ok = has(c.kg) && num(c.kg) > 0;
       return { k: a[0], nom: a[1], col: a[2], ok: ok, kg: c.kg, kgCab: c.kgCab, costo: ok ? num(x.costo) / num(c.kg) : null, util: ok ? num(x.util) / num(c.kg) : null };
     });
+    var hayCria = info[0].ok; if (!hayCria) info = info.slice(1); // v328 -- Cría solo si hay kilos
     function kcard(i) {
-      return '<div class="card" style="flex:1;border-top:3px solid ' + i.col + ';display:flex;flex-direction:column;justify-content:center;">' +
-        '<div class="lora" style="font-size:18px;color:' + DG + ';">' + i.nom + '</div>' +
-        (i.ok ? '<div class="big" style="font-size:32px;margin-top:8px;">' + fmt(i.kg) + ' <span style="font-size:16px;">kg</span></div><div style="font-size:11.5px;color:' + MU + ';">producidos en la campaña</div>' +
-          (has(i.kgCab) ? '<div style="font-size:16px;font-weight:700;margin-top:10px;color:' + INK + ';">' + fmt(i.kgCab) + ' kg <span style="font-size:11.5px;font-weight:400;color:' + MU + ';">por cabeza promedio</span></div>' : '')
+      return '<div class="card" style="flex:1;border-top:3px solid ' + i.col + ';display:flex;flex-direction:column;justify-content:center;' + (hayCria ? 'padding:10px 16px;' : '') + '">' +
+        '<div class="lora" style="font-size:18px;color:' + DG + ';">' + i.nom + (i.k === 'cria' ? ' <span style="font-size:11px;color:' + MU + ';font-family:Inter,sans-serif;">· con pesos de referencia</span>' : '') + '</div>' +
+        (i.ok ? '<div class="big" style="font-size:' + (hayCria ? 26 : 32) + 'px;margin-top:' + (hayCria ? 4 : 8) + 'px;">' + fmt(i.kg) + ' <span style="font-size:16px;">kg</span></div><div style="font-size:11.5px;color:' + MU + ';">producidos en la campaña</div>' +
+          (has(i.kgCab) ? '<div style="font-size:16px;font-weight:700;margin-top:' + (hayCria ? 4 : 10) + 'px;color:' + INK + ';">' + fmt(i.kgCab) + ' kg <span style="font-size:11.5px;font-weight:400;color:' + MU + ';">por cabeza promedio</span></div>' : '')
           : '<div class="big" style="font-size:22px;margin-top:8px;color:' + MU + ';">sin datos suficientes</div><div style="font-size:11.5px;color:' + MU + ';">kg producidos en la campaña</div>') + '</div>';
     }
     var okI = info.filter(function (i) { return i.ok; });
@@ -19744,20 +20057,21 @@ function buildInformeDirectorioHtml_(D) {
       var pos = Math.max.apply(null, vals.concat([0])), neg = Math.abs(Math.min.apply(null, vals.concat([0])));
       var avail = 210, sc = avail / ((pos + neg) || 1), base = 40 + pos * sc, b = '', W = 470;
       var lblY = base + neg * sc;
+      var gW = okI.length > 2 ? 150 : 230, bW = okI.length > 2 ? 60 : 70, bG = bW + 8;
       okI.forEach(function (i, k) {
-        var x0 = 30 + k * 230;
-        [[i.costo, GY, 'Costo'], [i.util, i.util < 0 ? TC : (i.k === 'recria' ? DG : OL), Res]].forEach(function (p, j) {
-          var x = x0 + j * 82, h = p[0] * sc;
-          if (p[0] >= 0) { b += r(x, base - h, 70, h, p[1]); b += t(x + 35, base - h - 8, unit(p[0]), 14, INK, 'middle', 700); }
-          else { b += r(x, base, 70, -h, p[1]); b += t(x + 35, base - 8, unit(p[0]), 14, TC, 'middle', 700); }
-          b += t(x + 35, lblY + 16, p[2], 11, MU, 'middle');
+        var x0 = 20 + k * gW;
+        [[i.costo, GY, 'Costo'], [i.util, i.util < 0 ? TC : i.col, Res]].forEach(function (p, j) {
+          var x = x0 + j * bG, h = p[0] * sc;
+          if (p[0] >= 0) { b += r(x, base - h, bW, h, p[1]); b += t(x + bW / 2, base - h - 8, unit(p[0]), okI.length > 2 ? 12.5 : 14, INK, 'middle', 700); }
+          else { b += r(x, base, bW, -h, p[1]); b += t(x + bW / 2, base - 8, unit(p[0]), okI.length > 2 ? 12.5 : 14, TC, 'middle', 700); }
+          b += t(x + bW / 2, lblY + 16, p[2], 11, MU, 'middle');
         });
-        b += t(x0 + 76, lblY + 38, i.nom, 13.5, INK, 'middle', 700);
+        b += t(x0 + (bG + bW) / 2, lblY + 38, i.nom, 13.5, INK, 'middle', 700);
       });
       b += ln(0, base, W, base, INK, 1);
       ch = svg(W, lblY + 50, b);
     }
-    var R0 = info[0], T0 = info[1], noteC = '', title;
+    var R0 = info.filter(function (i) { return i.k === 'recria'; })[0], T0 = info.filter(function (i) { return i.k === 'term'; })[0], C0 = hayCria ? info[0] : null, noteC = '', title;
     var both = R0.ok && T0.ok;
     if (both && R0.util > 0 && T0.util > 0) {
       var hiI = R0.util >= T0.util ? R0 : T0, loI = hiI === R0 ? T0 : R0;
@@ -19785,7 +20099,8 @@ function buildInformeDirectorioHtml_(D) {
       return '<div style="display:flex;align-items:baseline;gap:12px;padding:8px 0;border-bottom:1px solid ' + GR + ';"><div class="big" style="font-size:20px;width:150px;flex:none;white-space:nowrap;">' + it[0] + '</div><div style="font-size:12px;color:' + INK + ';">' + it[1] + '</div></div>';
     }).join('');
     var callout = (T0.ok && T0.costo > 0) ? '<div class="callout" style="margin-top:auto;">En Terminación la alimentación (' + unit(alimKg) + '/kg) representa cerca del <b>' + fmt(alimKg / T0.costo * 100, 0) + '%</b> del costo por kg producido (' + unit(T0.costo) + ').</div>' : '';
-    var body = '<div class="row"><div class="col" style="width:330px;gap:14px;">' + kcard(R0) + kcard(T0) + '</div>' +
+    if (C0) noteC += ' Cría: ' + fmt(C0.kg) + ' kg producidos (terneros, vaquillonas y descarte) a ' + unit(C0.costo) + ' por kg; kilos estimados con pesos de referencia donde no hay pesada.';
+    var body = '<div class="row"><div class="col" style="width:330px;gap:' + (C0 ? 10 : 14) + 'px;">' + (C0 ? kcard(C0) : '') + kcard(R0) + kcard(T0) + '</div>' +
       '<div class="col" style="width:470px;"><div class="lbl">Costo y ' + res + ' por kg producido · ' + (USD ? 'U$S/kg' : '$/kg') + '</div>' + ch + '<div class="note">' + noteC + '</div></div>' +
       '<div class="col" style="flex:1;"><div class="lbl">Terminación a corral</div><div style="border-top:1.5px solid ' + DG + ';">' + tkh + '</div>' + callout + '</div></div>';
     addPage('Producción de carne', title, body);
@@ -19974,6 +20289,8 @@ function buildInformeDirectorioHtml_(D) {
     else notas.push(['Resultado final', 'Campaña cerrada: del ' + dmy(camp.inicio) + ' al ' + dmy(camp.fin) + '. Las cifras son finales.']);
     if (USD) notas.push(['Valores en dólares', 'Cada importe al dólar de su fecha: existencia inicial al del inicio de campaña' + (has(D.dolarIni) ? ' (' + dmy(camp.inicio) + ': $' + fmt(D.dolarIni) + ')' : '') + ', existencia final al del corte' + (has(D.dolarCorte) ? ' (' + dmy(D.corte) + ': $' + fmt(D.dolarCorte) + ')' : '') + '; ventas, compras, consumos y sueldos al dólar de su día. Cabezas, kg e índices productivos son los mismos que en pesos.']);
     notas.push(['Valorización de la hacienda', 'La existencia final está valorizada a precios de mercado' + (corte ? ' de ' + MESES[corte.m - 1] + ' ' + corte.y : '') + '. La utilidad incluye la diferencia de valor de la hacienda entre el inicio y el corte, no solo ventas.']);
+    if (D.tenencia) notas.push(['Productivo y tenencia', 'Resultado por tenencia: la existencia inicial valorizada al precio del corte menos su valor al precio de inicio (lo que se ganó o perdió por la variación de precio de la hacienda que ya estaba). Resultado productivo = utilidad − tenencia. Compras y cesiones de la campaña no entran: se registran a su precio del día.' + (USD ? ' En dólares, la existencia inicial a precio del corte va al dólar del corte.' : '')]);
+    if (CA.cria && has(CA.cria.kg)) { var PR = CA.cria.ref || {}; notas.push(['Kilos de Cría', 'En Cría casi no hay pesadas: se usa la pesada si existe, si no el peso con que los animales entraron al rodeo y, si tampoco, pesos de referencia: vaca ' + fmt(PR.vaca || 450) + ' kg, toro ' + fmt(PR.toro || 750) + ' kg, torito ' + fmt(PR.torito || 450) + ' kg, vaquillona ' + fmt(PR.vaquillona1 || 250) + ' kg (1 año) o ' + fmt(PR.vaquillona2 || 380) + ' kg (2 años o más), ternero al pie ' + fmt(PR.ternNac || 35) + ' kg + ' + fmt(PR.ternGdp || 0.8, 1) + ' kg por día de vida.']); }
     var it = cons.internasDet || {};
     notas.push(['Transferencias internas', 'Cesiones Cría→Recría (' + big(it.criaRec) + '), Recría→Terminación (' + big(it.recTerm) + ') y reposición de vientres Recría→Cría (' + big(it.repos) + '): total ' + big(cons.internas) + '. Se registran a valor de mercado y se cancelan en el consolidado.']);
     if (USD) notas.push(['Lectura en pesos', 'En pesos el margen consolidado es ' + pct(cons.margenPctOtra) + '. La diferencia con el ' + pct(cons.margenPct) + ' en dólares refleja el efecto de la devaluación sobre la hacienda.']);
