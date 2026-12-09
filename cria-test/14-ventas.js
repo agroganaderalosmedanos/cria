@@ -44,8 +44,9 @@ function buildVentas() {
     return { ...v, _campanaNombre: nombre };
   };
 
-  let h = `<div class="page-header"><div class="page-title">Ventas</div>
-    <div class="page-sub">Cría, Recría y Engorde — registrá la salida y completá la liquidación cuando llegue del frigorífico</div></div>`;
+  // v346 -- pantalla más compacta: entraba más ancha que la pantalla y la columna
+  // fija de ✎/✕ tapaba "Liquidar" y el Importe (ver estilos .ventas-compacta)
+  let h = `<div class="ventas-compacta"><div style="font-size:12px;color:var(--text3);margin:-4px 0 10px">Cría, Recría y Terminación — registrá la salida y completá la liquidación cuando llegue del frigorífico.</div>`;
 
   h += `<div class="panel">
     <div class="panel-title">Registrar salida</div>
@@ -94,7 +95,7 @@ function buildVentas() {
       { key: 'precio_pactado', label: '$/kg pactado', render: (v, row) => ventaEsFrigorifico_(row) && Number(row.precio_proporcional_kg) > 0 ? '$ ' + fn(row.precio_proporcional_kg) + '/kg carne' : (v ? fn(v) : '—') },
       { key: 'rinde_pct', label: 'Rinde est.', render: (v, row) => ventaEsFrigorifico_(row) && Number(v) > 0 ? fn(v, 1) + ' %' : '—' },
       { key: 'peso_campo_kg', label: 'Importe provisorio', render: (v, row) => { const imp = (Number(row.precio_pactado) || 0) * (Number(row.peso_campo_kg) || Number(row.cant_animales) || 0); return imp ? '<span style="color:#b5651d;font-weight:700">⏳ $ ' + fn(Math.round(imp)) + '</span>' : '<span style="color:var(--red-text)">sin precio: cuenta $0</span>'; } },
-      { key: 'venta_id', label: 'Acción', render: (v, row) => `<button class="btn btn-secondary" style="font-size:11px;padding:3px 10px;margin-right:4px" onclick="abrirEstimarVenta345_('${v}')" title="Precio por kg de carne + rinde estimado">⏳ Estimar</button><button class="btn btn-primary" style="font-size:11px;padding:3px 10px" onclick="abrirLiquidacion_('${v}')">💰 Liquidar</button>` },
+      { key: 'venta_id', label: 'Acción', render: (v, row) => `<div style="display:flex;flex-direction:column;gap:4px;align-items:stretch"><button class="btn btn-secondary" style="font-size:11px;padding:2px 8px" onclick="abrirEstimarVenta345_('${v}')" title="Precio por kg de carne + rinde estimado">⏳ Estimar</button><button class="btn btn-primary" style="font-size:11px;padding:2px 8px" onclick="abrirLiquidacion_('${v}')">💰 Liquidar</button></div>` },
     ], 'ventas', 'venta_id', { ocultarBotones: true });
   }
 
@@ -139,6 +140,7 @@ function buildVentas() {
     </div>
   </div>`;
 
+  h += '</div>'; // v346 -- fin .ventas-compacta
   return h;
 }
 
