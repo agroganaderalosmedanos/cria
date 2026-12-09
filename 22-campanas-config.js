@@ -1159,7 +1159,7 @@ function buildEntityTable(items, cols, entity, idCol) {
   h += '<th class="col-actions-sticky"></th></tr></thead><tbody>';
   sortedItems.forEach(item => {
     h += '<tr>';
-    cols.forEach(c => h += `<td>${c.render ? c.render(item[c.key]) : (item[c.key] != null ? item[c.key] : '—')}</td>`);
+    cols.forEach(c => h += `<td>${c.render ? c.render(item[c.key], item) : (item[c.key] != null ? item[c.key] : '—')}</td>`); // v345 -- render recibe también la fila
     h += `<td class="col-actions-sticky"><div class="row-actions">
       <button class="icon-btn" data-edit="${item[idCol]}" data-entity="${entity}" data-idcol="${idCol}" title="Editar">✎</button>
       <button class="icon-btn danger" data-del="${item[idCol]}" data-entity="${entity}" data-idcol="${idCol}" title="Eliminar">✕</button>

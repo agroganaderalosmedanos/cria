@@ -249,3 +249,10 @@ details.dash-det>summary::-webkit-details-marker{display:none}
 details.dash-det>summary .dd-flecha{transition:transform .15s;display:inline-block;margin-right:6px}
 details.dash-det[open]>summary .dd-flecha{transform:rotate(90deg)}
 details.dash-det:not([open]){padding-bottom:12px}
+/* v346 -- Ventas: tablas compactas para que entren en la pantalla */
+.ventas-compacta table.dt { font-size: 12.5px; }
+.ventas-compacta table.dt th { padding: 8px 8px; white-space: normal; line-height: 1.25; }
+.ventas-compacta table.dt td { padding: 8px 8px; white-space: normal; }
+.ventas-compacta table.dt td:first-child { white-space: nowrap; }
+.ventas-compacta table.dt td.col-actions-sticky { white-space: nowrap; padding: 6px 6px; }
+.ventas-compacta table.dt .pill { font-size: 10px; padding: 1px 6px; }

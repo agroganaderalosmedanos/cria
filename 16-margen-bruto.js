@@ -903,6 +903,12 @@ function mbActDeRodeo_(r, engIds) {
   return a === 'cria' ? 'Cría' : a === 'recria' ? 'Recría' : '';
 }
 
+// v345 -- Ventas provisorias (con precio pactado, sin liquidación) de la campaña, a la fecha de corte
+function ventasProvisoriasMB345_(campanaId, corte, moneda) {
+  const l = (S.cache.ventas || []).filter(v => ventaProvisoria_(v) && campanaEfectiva_(v.fecha_salida, v.campana_id) === String(campanaId) && String(v.fecha_salida || '') <= String(corte || '9999'));
+  const importe = l.reduce((a, v) => a + convertirAMoneda_((Number(v.precio_pactado) || 0) * (Number(v.peso_campo_kg) || Number(v.cant_animales) || 0), v.fecha_salida, moneda || 'ARS'), 0);
+  return { n: l.length, importe: importe, frigo: l.filter(ventaEsFrigorifico_).length };
+}
 function mbControlDatos_(campanaId, corte) {
   const campanas = S.cache.campanas || [];
   const camp = campanas.find(c => String(c.campana_id) === String(campanaId));
@@ -964,6 +970,7 @@ function mbControlDatos_(campanaId, corte) {
     if (!a) { fila(sVen, 'rojo', v.fecha_salida, 'Venta', det, 'El rodeo no es de Cría, Recría ni Terminación: la venta no entra en el margen.'); return; }
     const imp = Number(v.importe_liq) || (Number(v.precio_pactado) * (Number(v.peso_campo_kg) || Number(v.cant_animales))) || 0;
     if (!imp) fila(sVen, 'rojo', v.fecha_salida, 'Venta (' + a + ')', det, 'Sin valorizar: no tiene liquidación ni precio pactado. Cuenta $0.');
+    else if (!Number(v.importe_liq) && ventaEsFrigorifico_(v) && Number(v.precio_proporcional_kg) > 0) fila(sVen, 'amarillo', v.fecha_salida, 'Venta provisoria (' + a + ')', det, '⏳ Frigorífico sin liquidar: ' + fn(v.peso_campo_kg) + ' kg vivos × rinde estimado ' + fn(v.rinde_pct, 1) + '% × $ ' + fn(v.precio_proporcional_kg) + '/kg carne = $ ' + fn(Math.round(imp)) + '. Al cargar la liquidación se reemplaza por el importe real.'); // v345
     else if (!Number(v.importe_liq)) fila(sVen, 'amarillo', v.fecha_salida, 'Venta (' + a + ')', det, 'Valorizada al precio pactado ($ ' + fn(imp) + '): falta cargar la liquidación.');
   });
   comprasHacGetAll_().filter(c => enCamp(c.fecha, c.campana_id)).forEach(c => {
@@ -1321,6 +1328,12 @@ function buildMargenBruto() {
       <span>${ctrlMB_.rojos ? '⚠ <b>' + ctrlMB_.rojos + '</b> sin valorizar o fuera del margen' : ''}${ctrlMB_.rojos && ctrlMB_.amarillos ? ' · ' : ''}${ctrlMB_.amarillos ? '<b>' + ctrlMB_.amarillos + '</b> avisos de precios viejos o datos por confirmar' : ''}</span>
       <button class="btn btn-secondary btn-sm" onclick="S.mbTab='control';render()">🔎 Ver control</button></div>`;
   } catch (e) { console.warn('Control MB:', e); }
+
+  // v345 -- aviso de ventas provisorias (sin liquidación todavía)
+  try {
+    const vp345 = ventasProvisoriasMB345_(campSelecMB, corteGlobal, 'ARS');
+    if (vp345 && vp345.n) h += `<div class="no-print" style="background:rgba(230,140,30,0.12);border-radius:8px;padding:8px 14px;font-size:13px;margin:-6px 0 14px;color:#8a4b10">⏳ Incluye <b>$ ${fn(Math.round(vp345.importe))}</b> de ${vp345.n} venta${vp345.n > 1 ? 's' : ''} <b>provisoria${vp345.n > 1 ? 's' : ''}</b> (sin liquidación todavía${vp345.frigo ? ', con rinde estimado' : ''}). Cuando cargues la liquidación en Ventas se reemplaza por el importe real.</div>`;
+  } catch (e) { console.warn('Ventas provisorias:', e); }
 
   // Calcular las 3 actividades para la campaña elegida — cada una con su
   // propia función "pura" (ver definición antes de buildMargenBruto), sin
@@ -2053,6 +2066,7 @@ function buildMargenBruto() {
           internasDet: { criaRec: val(rCria.detalle,'ingCesiones'), recTerm: val(rRec.detalle,'ingCesEng'), repos: val(rRec.detalle,'ingReposicionACria') } },
         acts,
         porHa: (function () { try { return datosPorHa333_(); } catch (e) { return null; } })(), // v333
+        ventasProv: (function () { try { return ventasProvisoriasMB345_(campSelecMB, corteGlobal, moneda); } catch (e) { return null; } })(), // v345
         tenencia: (function () { // v328
           const fEI = (campanaAnteriorA_(campSelecMB) || {}).fecha_fin || (campSelecObjMB && campSelecObjMB.fecha_inicio);
           const dA = [rCria, rRec, rEng].map(r => (r.detalle.tenDet || {}).ARS || { ini: 0, cor: 0, filas: [] });

@@ -1126,8 +1126,8 @@ function buildEngorde() {
           const pPact=Number(v.precio_pactado)||0, imLiq=Number(v.importe_liq)||0;
           const total=imLiq||(pPact*kg)||0;
           totVent+=total;
-          h += `<tr${!imLiq?' style="background:rgba(200,150,40,0.04)"':''}>
-            <td>${fd(v.fecha_salida)}</td><td><strong>${rodeoNombre(v.rodeo_id)}</strong></td>
+          h += `<tr${estiloFilaVenta_(v)}>
+            <td>${fd(v.fecha_salida)}${badgeVentaProv_(v)}</td><td><strong>${rodeoNombre(v.rodeo_id)}</strong></td>
             <td class="tc">${fn(cant)}</td>
             <td class="tr">${kg?fn(kg)+' kg':'—'}</td>
             <td class="tr">${pPact?'$ '+fn(pPact)+'/kg':'—'}</td>
@@ -1368,7 +1368,7 @@ function buildDetallesHaciendaTm314_(d) {
       ${ventasEng.slice().sort((a, b) => String(a.fecha_salida || '').localeCompare(String(b.fecha_salida || ''))).map(v => {
         const cant = Number(v.cant_animales) || 0, kg = Number(v.peso_campo_kg) || 0, pp = Number(v.precio_pactado) || 0, il = Number(v.importe_liq) || 0;
         const tot = il || (pp * (kg || cant)) || 0, totC = convertirAMoneda_(tot, v.fecha_salida, moneda);
-        return `<tr${!il ? ' style="background:rgba(200,150,40,0.04)"' : ''}><td>${fd(v.fecha_salida)}</td><td><strong>${rodeoNombre(v.rodeo_id)}</strong></td><td class="tc">${fn(cant)}</td><td class="tr">${kg ? fn(kg) + ' kg' : '—'}</td><td class="tr">${pp ? '$ ' + fn(pp) + '/kg' : '—'}</td><td class="tr">${il ? fmm(il, v.fecha_salida) : '<span style="color:var(--gold-text);font-size:11px">pendiente</span>'}</td><td class="tr">${cant && tot ? fnMoneda_(totC / cant, moneda) : '—'}</td><td class="tr"><strong>${tot ? fnMoneda_(totC, moneda) : '—'}</strong></td><td class="tc"><button class="btn btn-ghost btn-sm" title="Editar esta venta" onclick="openEditModal('ventas','venta_id','${v.venta_id}')">✎</button></td></tr>`;
+        return `<tr${estiloFilaVenta_(v)}><td>${fd(v.fecha_salida)}${badgeVentaProv_(v)}</td><td><strong>${rodeoNombre(v.rodeo_id)}</strong></td><td class="tc">${fn(cant)}</td><td class="tr">${kg ? fn(kg) + ' kg' : '—'}</td><td class="tr">${pp ? '$ ' + fn(pp) + '/kg' : '—'}</td><td class="tr">${il ? fmm(il, v.fecha_salida) : '<span style="color:var(--gold-text);font-size:11px">pendiente</span>'}</td><td class="tr">${cant && tot ? fnMoneda_(totC / cant, moneda) : '—'}</td><td class="tr"><strong>${tot ? fnMoneda_(totC, moneda) : '—'}</strong></td><td class="tc"><button class="btn btn-ghost btn-sm" title="Editar esta venta" onclick="openEditModal('ventas','venta_id','${v.venta_id}')">✎</button></td></tr>`;
       }).join('')}
       <tr style="background:var(--bg2);font-weight:800"><td colspan="7" class="tr">TOTAL ventas</td><td class="tr">${fnMoneda_(d.totalVentas, moneda)}</td><td></td></tr>
       </tbody></table></div></details>`;

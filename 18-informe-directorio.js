@@ -346,6 +346,7 @@ function buildInformeDirectorioHtml_(D) {
     }).join('');
     var pie = enCurso ? 'Resultado parcial: la campaña cierra el ' + dmy(camp.fin) + '.' + (corte ? ' Falta ' + MESES[corte.m - 1] + ' de sueldos' : '') + (destY ? (corte ? ' y el' : ' El') + ' destete se hace en ' + destY + '.' : '.') : 'Campaña cerrada: resultado final.';
     pie += ' Hacienda valorizada a precios de mercado' + (corte ? ' de ' + MESES[corte.m - 1] + ' ' + corte.y : '') + '.' + (USD ? ' Cada importe en U$S al dólar de su fecha.' : '');
+    if (D.ventasProv && num(D.ventasProv.n) > 0) pie += ' Incluye ' + tab(D.ventasProv.importe) + ' de ' + fmt(D.ventasProv.n) + ' venta' + (num(D.ventasProv.n) > 1 ? 's' : '') + ' sin liquidar todavía' + (num(D.ventasProv.frigo) > 0 ? ', estimada' + (num(D.ventasProv.n) > 1 ? 's' : '') + ' con el rinde del frigorífico' : '') + ' (provisorio).'; // v345
     var body = '<div class="row"><div style="width:640px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,1fr);gap:14px;">' + kp + '</div>' +
       '<div class="col" style="flex:1;"><div class="lbl">Mensajes clave</div><div style="border-top:1.5px solid ' + DG + ';">' + ms + '</div>' +
       '<div class="note" style="margin-top:auto;">' + pie + '</div></div></div>';
@@ -378,6 +379,7 @@ function buildInformeDirectorioHtml_(D) {
     if (!utilPos) title = 'La campaña cierra con una pérdida de ' + big(-utilT) + (USD ? ' en dólares' : '') + '; ' + top[1] + ' es la actividad con mejor resultado (' + big(ta.util) + ')';
     else if (losers.length) title = top[1] + ' aporta el ' + pct(ta.share) + ' de la utilidad; ' + losers.map(function (l) { return l[1] + ' cierra con una pérdida de ' + big(-num(act(l[0]).util)); }).join(' y ');
     else title = top[1] + ' aporta el ' + pct(ta.share) + ' de la utilidad' + (USD ? ' en dólares' : '') + ', ' + (maxMargin[0] === top[0] ? 'con el mayor margen de la empresa (' + pct(ta.margenPct) + ')' : 'con un margen de ' + pct(ta.margenPct));
+    if (D.ventasProv && num(D.ventasProv.n) > 0) body = body.replace('<div class="callout" style="margin-top:auto;">', '<div class="note" style="margin-top:10px;">⏳ Los ingresos incluyen ' + tab(D.ventasProv.importe) + ' de venta' + (num(D.ventasProv.n) > 1 ? 's' : '') + ' sin liquidar todavía' + (num(D.ventasProv.frigo) > 0 ? ' (kg vivos × rinde estimado × precio por kg de carne)' : '') + ': es un valor provisorio hasta la liquidación.</div><div class="callout" style="margin-top:auto;">'); // v345
     addPage('Resultado económico', title, body);
   })();
 

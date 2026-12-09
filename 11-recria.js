@@ -1163,8 +1163,8 @@ function buildRecriaDashboard() {
       const imLiqConv = convertirAMoneda_(imLiq, v.fecha_salida, moneda);
       const precioCab = cant ? totalConv / cant : 0;
       totVent+=totalConv;
-      h += `<tr${!imLiq?' style="background:rgba(200,150,40,0.04)"':''}>
-        <td>${fd(v.fecha_salida)}</td><td><strong>${rodeoNombre(v.rodeo_id)}</strong></td>
+      h += `<tr${estiloFilaVenta_(v)}>
+        <td>${fd(v.fecha_salida)}${badgeVentaProv_(v)}</td><td><strong>${rodeoNombre(v.rodeo_id)}</strong></td>
         <td class="tc">${fn(cant)}</td>
         <td class="tr">${kg?fn(kg)+' kg':'—'}</td>
         <td class="tr">${pPact?'$ '+fn(pPact)+'/kg':'—'}</td>

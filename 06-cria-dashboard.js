@@ -1111,8 +1111,8 @@ function buildDashboard() {
       totVentas += totalConv;
       const rodeo = rodeosPorId[String(v.rodeo_id)];
       const sinLiq = !imLiq;
-      h += `<tr${sinLiq?' style="background:rgba(200,150,40,0.04)"':''}>
-        <td>${fd(v.fecha_salida)}</td>
+      h += `<tr${estiloFilaVenta_(v)}>
+        <td>${fd(v.fecha_salida)}${badgeVentaProv_(v)}</td>
         <td><strong>${rodeo?.nombre||'—'}</strong></td>
         <td class="tc">${fn(cant)}</td>
         <td class="tr">${kg?fn(kg)+' kg':'—'}</td>

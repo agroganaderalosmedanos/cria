@@ -2,7 +2,7 @@
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_344';
+const APP_VERSION = 'index_consolidado_4_6_155_346';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -115,6 +115,41 @@ async function apiLote_(ops, refrescar) {
   await aplicarRefrescos_((r && r.datos) || {}, refrescar || []);
   return r;
 }
+// v345 -- VENTAS A FRIGORÍFICO PROVISORIAS (Crist, 09/12/2026). El frigorífico
+// paga por kg de CARNE; en la salida se cargan los kg VIVOS (los que usa el
+// cálculo de kg producidos), el precio por kg de carne pactado y un rinde
+// estimado. Mientras no llega la liquidación, el ingreso es
+//   kg vivos × rinde estimado × precio kg carne
+// y se guarda como precio_pactado (= precio equivalente por kg vivo), así que
+// TODOS los cálculos de la app lo toman sin cambiar ninguna fórmula. Se marca
+// en naranja como "provisoria". Columnas de la hoja Ventas:
+//   tipo_liquidacion = 'frigorifico' · precio_proporcional_kg = $/kg carne
+//   pactado (queda guardado para control e histórico) · rinde_pct = rinde
+//   estimado (la liquidación lo reemplaza por el real) · estado = 'provisoria'
+function ventaProvisoria_(v) {
+  return !!v && !(Number(v.importe_liq) > 0) && !String(v.estado || '').includes('liquidado') && Number(v.precio_pactado) > 0;
+}
+function ventaEsFrigorifico_(v) { return !!v && String(v.tipo_liquidacion || '') === 'frigorifico'; }
+// Atributo de estilo para una fila de venta en las tablas de detalle
+function estiloFilaVenta_(v) {
+  if (ventaProvisoria_(v)) return ' style="background:rgba(230,140,30,0.13)" title="Provisoria: falta la liquidación"';
+  if (!(Number(v && v.importe_liq) > 0)) return ' style="background:rgba(200,150,40,0.04)"';
+  return '';
+}
+function badgeVentaProv_(v) {
+  if (!ventaProvisoria_(v)) return '';
+  const det = ventaEsFrigorifico_(v) && Number(v.precio_proporcional_kg) > 0 ? ' · carne $ ' + fn(v.precio_proporcional_kg) + '/kg × rinde ' + fn(v.rinde_pct, 1) + '%' : '';
+  return ' <span style="font-size:10px;font-weight:700;color:#b5651d;white-space:nowrap" title="Ingreso provisorio hasta la liquidación' + det + '">⏳ provisoria</span>';
+}
+// Último rinde REAL (de una venta liquidada a frigorífico) de un comprador
+function ultimoRindeComprador_(comprador) {
+  const c = String(comprador || '').trim().toLowerCase();
+  if (!c) return null;
+  const l = (S.cache.ventas || []).filter(v => String(v.comprador || '').trim().toLowerCase() === c && String(v.estado || '').includes('liquidado') && Number(v.rinde_pct) > 0)
+    .sort((a, b) => String(b.fecha_salida || '').localeCompare(String(a.fecha_salida || '')));
+  return l.length ? Number(l[0].rinde_pct) : null;
+}
+
 // v343 -- Número de versión del backend (ej. 36), pedido una sola vez. Lo usan
 // las pantallas que necesitan algo que solo existe desde cierta versión (el
 // número de un registro recién creado DENTRO de un texto, v36): con un
