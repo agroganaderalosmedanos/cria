@@ -2,7 +2,7 @@
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_342';
+const APP_VERSION = 'index_consolidado_4_6_155_343';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -115,6 +115,19 @@ async function apiLote_(ops, refrescar) {
   await aplicarRefrescos_((r && r.datos) || {}, refrescar || []);
   return r;
 }
+// v343 -- Número de versión del backend (ej. 36), pedido una sola vez. Lo usan
+// las pantallas que necesitan algo que solo existe desde cierta versión (el
+// número de un registro recién creado DENTRO de un texto, v36): con un
+// backend más viejo siguen por el camino de siempre.
+function backendVersion_() {
+  if (!S._backendVersionP) {
+    S._backendVersionP = apiCall('version')
+      .then(r => { const m = /v(\d+)\s*$/.exec(String(r && r.version || '')); return m ? Number(m[1]) : 0; })
+      .catch(() => { S._backendVersionP = null; return 0; });
+  }
+  return S._backendVersionP;
+}
+
 // v342 -- Crear UN registro y traer lo indicado en un solo viaje. Devuelve
 // true si se hizo por lote; false si el backend no tiene "lote" (quien llama
 // sigue con su camino de siempre). Si el backend rechaza el dato (ej. stock
@@ -1414,6 +1427,7 @@ async function init() {
     if (!S.page || S.page === 'setup') S.page = 'home';
     render(); // app navegable de inmediato
     if (!catLocal) autofetchCotizacion_();
+    backendVersion_(); // v343 -- se averigua de fondo, una vez
     // Precargar datos en paralelo sin bloquear la UI
     const precargaInicio_ = Promise.all([
       loadDashboard().catch(()=>{}),
