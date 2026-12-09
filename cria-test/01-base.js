@@ -2,7 +2,7 @@
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_338';
+const APP_VERSION = 'index_consolidado_4_6_155_339';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -1341,7 +1341,7 @@ async function init() {
     render(); // app navegable de inmediato
     autofetchCotizacion_();
     // Precargar datos en paralelo sin bloquear la UI
-    Promise.all([
+    const precargaInicio_ = Promise.all([
       loadDashboard().catch(()=>{}),
       loadStock().catch(()=>{}),
       // compras_insumos y consumos_insumos van SUELTAS, fuera del paquete grande de
@@ -1372,6 +1372,7 @@ async function init() {
       }).catch(()=>{}),
       loadCorralesStock().catch(()=>{}),
     ]).then(()=>{ render(); });
+    S._precarga = precargaInicio_; // v339 -- para que una pantalla pueda esperarla en vez de pedir lo mismo de nuevo
   } catch (err) {
     S._loading = false;
     toast('Error al conectar: ' + err.message, 'err');
