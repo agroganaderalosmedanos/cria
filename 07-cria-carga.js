@@ -377,6 +377,20 @@ function attachServiciosEvents() {
       if (filas.length === 0) { toast('Completá al menos un toro con cantidad.', 'err'); return; }
       save.disabled = true;
       try {
+        // v342 -- todos los toros en un solo viaje. Mismo grupo: si uno falla,
+        // los siguientes no se graban (igual que antes, que cortaba ahí).
+        const opsSv = filas.map(fila => ({ op: 'create', entity: 'servicios', grupo: 'iatf', data: {
+          tipo, rodeo_id, fecha_inicio, fecha_fin, observacion, campana_id,
+          identificacion_toro: fila.identificacion_toro,
+          cantidad: fila.cantidad,
+        } }));
+        const loteSv = await apiLote_(opsSv, ['servicios']);
+        if (loteSv) {
+          const fallo = (loteSv.resultados || []).find(r => !r || (!r.ok && !r.omitido));
+          if (fallo || (loteSv.resultados || []).length !== opsSv.length) throw new Error((fallo && fallo.error) || 'No se pudo grabar.');
+          toast(`Servicio IATF registrado — ${filas.length} toro${filas.length > 1 ? 's' : ''}`, 'ok');
+          render(); return;
+        }
         for (const fila of filas) {
           await apiCall('create', { body: { entity: 'servicios', data: {
             tipo, rodeo_id, fecha_inicio, fecha_fin, observacion, campana_id,
@@ -398,6 +412,8 @@ function attachServiciosEvents() {
       };
       save.disabled = true;
       try {
+        // v342 -- un solo viaje
+        if (await crearEnLote_('servicios', data, ['servicios'])) { toast('Servicio registrado', 'ok'); render(); return; }
         await apiCall('create', { body: { entity: 'servicios', data } });
         invalidateCache('servicios');
         toast('Servicio registrado', 'ok');
@@ -578,6 +594,11 @@ function attachTactosEvents() {
     };
     save.disabled = true;
     try {
+      // v342 -- un solo viaje: graba y trae tactos y dashboard
+      if (await crearEnLote_('tactos', data, ['tactos', 'dashboard'])) {
+        toast('Tacto registrado — ' + pren + ' preñadas, ' + (total - pren) + ' vacías', 'ok');
+        render(); return;
+      }
       await apiCall('create', { body: { entity: 'tactos', data } });
       invalidateCache('tactos');
       toast('Tacto registrado — ' + pren + ' preñadas, ' + (total - pren) + ' vacías', 'ok');
@@ -733,7 +754,53 @@ function attachAbortosEvents() {
     save.textContent = '⏳ Registrando...';
     let ok = 0, errores = 0;
     try {
-      for (const caravana of caravanas) {
+      // v343 -- TODOS los abortos y sus traslados en UN solo viaje (backend v36).
+      // Cada caravana es un grupo: aborto + su traslado a Vacas Venta, con el
+      // tag [abid:<número del aborto>] que pone el backend al grabar. Mismos
+      // datos y mismos avisos que antes. Backend anterior a v36: camino viejo.
+      let hechoEnLote = false;
+      if ((await backendVersion_()) >= 36) {
+        const ops = [], grupos = [];
+        const norm = s => String(s||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+        caravanas.forEach((caravana, i) => {
+          const g = { iAb: ops.length, iMov: null, sinVentas: false };
+          ops.push({ op: 'create', entity: 'abortos', grupo: 'A' + i, data: { fecha, rodeo_id: rodeoId, caravana_vaca: caravana, observacion: obs, campana_id: campanaId } });
+          if (trasladaAVenta) {
+            const rodeoOrigen = rodeosTodos().find(r => String(r.rodeo_id) === String(rodeoId));
+            const campoId = rodeoOrigen?.campo_id;
+            const rodeoVacaVenta = rodeosTodos().find(r =>
+              String(r.campo_id) === String(campoId) &&
+              (norm(r.categoria) === 'vaca venta' || norm(r.categoria) === 'vacas venta')
+            );
+            if (rodeoVacaVenta) {
+              g.iMov = ops.length;
+              ops.push({ op: 'create', entity: 'movimientos', grupo: 'A' + i, data: {
+                tipo: 'Traslado individual', fecha,
+                rodeo_origen_id: rodeoId, campo_origen_id: campoId,
+                rodeo_destino_id: rodeoVacaVenta.rodeo_id, campo_destino_id: rodeoVacaVenta.campo_id,
+                cantidad: 1, campana_id: campanaId,
+                observaciones: '[abid:{{ref:' + g.iAb + '}}] Traslado por aborto' + (caravana ? ' — caravana ' + caravana : '') + (obs ? ' — ' + obs : ''),
+              } });
+            } else { g.sinVentas = rodeoOrigen; }
+          }
+          grupos.push(g);
+        });
+        const lote = await apiLote_(ops, ['abortos', 'movimientos', 'stock']);
+        if (lote) {
+          hechoEnLote = true;
+          const R = lote.resultados || [];
+          grupos.forEach(g => {
+            if (!R[g.iAb] || !R[g.iAb].ok) { errores++; return; }
+            ok++;
+            if (g.iMov !== null && (!R[g.iMov] || !R[g.iMov].ok)) errores++;
+            if (g.sinVentas !== false) {
+              errores++;
+              toast(`Aborto registrado, pero no encontré un rodeo "Vacas Venta" en el campo de "${g.sinVentas?.nombre||rodeoId}" — la vaca no se trasladó. Creá ese rodeo o movela manualmente.`, 'err');
+            }
+          });
+        }
+      }
+      if (!hechoEnLote) for (const caravana of caravanas) {
         const data = { fecha, rodeo_id: rodeoId, caravana_vaca: caravana, observacion: obs, campana_id: campanaId };
         try {
           const abResult = await apiCall('create', { body: { entity: 'abortos', data } });
@@ -772,10 +839,12 @@ function attachAbortosEvents() {
           }
         } catch(e) { errores++; }
       }
-      invalidateCache('abortos');
-      invalidateCache('movimientos');
-      S.stock = null;
-      await Promise.all([loadEntity('abortos', true), loadEntity('movimientos', true), loadStock()]);
+      if (!hechoEnLote) {
+        invalidateCache('abortos');
+        invalidateCache('movimientos');
+        S.stock = null;
+        await Promise.all([loadEntity('abortos', true), loadEntity('movimientos', true), loadStock()]);
+      }
       S.dashboard = null; S._resultCria = null;
       const msg = (ok === 1 ? 'Aborto registrado' : ok + ' abortos registrados') + (trasladaAVenta ? ' — trasladada(s) a Vacas Venta' : ' — quedan en el rodeo');
       toast(msg + (errores ? ` (${errores} con error)` : ''), ok > 0 ? 'ok' : 'err');
@@ -1322,7 +1391,20 @@ function attachParicionesEvents() {
     if (data.mellizos > 0 && data.nacidos_vivos + data.nacidos_muertos < data.mellizos * 2) { toast('Cada vaca con mellizos aporta 2 terneros: con ' + data.mellizos + ' vaca(s) con mellizos tienen que ser al menos ' + (data.mellizos * 2) + ' terneros entre vivos y muertos.', 'err'); return; }
     save.disabled = true; save.textContent = '⏳ Guardando...';
     try {
-      const result = await apiCall('registrarParicion', { body: { data } });
+      // v343 -- UN solo viaje (backend v36): registra la parición (con sus
+      // terneros, igual que siempre) y trae pariciones, movimientos, catálogos y
+      // stock. Backend anterior a v36: camino viejo.
+      let result = null, hechoEnLote = false;
+      if ((await backendVersion_()) >= 36) {
+        const lote = await apiLote_([{ op: 'registrarParicion', data }], ['pariciones', 'movimientos', 'catalog', 'stock']);
+        if (lote) {
+          const r0 = lote.resultados && lote.resultados[0];
+          if (!r0 || !r0.ok) throw new Error((r0 && r0.error) || 'No se pudo registrar la parición.');
+          result = r0.data; hechoEnLote = true;
+        }
+      }
+      if (!hechoEnLote) {
+      result = await apiCall('registrarParicion', { body: { data } });
       invalidateCache('pariciones');
       invalidateCache('movimientos');
       S.stock = null;
@@ -1338,6 +1420,7 @@ function attachParicionesEvents() {
         loadCatalogs(), // recargar rodeos por si se creó uno nuevo
         loadStock(), // el nacimiento crea un movimiento (Saldo inicial) — sin esto, "Stock de Hacienda" quedaba con el valor de antes de la parición
       ]);
+      } // v343 -- fin camino viejo
       S.dashboard = null; S._resultCria = null;
       const vivos = data.nacidos_vivos;
       if (result && result.rodeo_terneros) {
@@ -1466,6 +1549,12 @@ function attachMortandadEvents() {
     if (!data.fecha || !data.rodeo_id) { toast('Completá fecha y rodeo.', 'err'); return; }
     save.disabled = true;
     try {
+      // v342 -- un solo viaje: graba y trae mortandad y stock
+      if (await crearEnLote_('mortandad', data, ['mortandad', 'stock'])) {
+        toast('Mortandad registrada', 'ok');
+        S.dashboard = null; S._resultCria = null;
+        render(); return;
+      }
       await apiCall('create', { body: { entity: 'mortandad', data } });
       invalidateCache('mortandad');
       toast('Mortandad registrada', 'ok');

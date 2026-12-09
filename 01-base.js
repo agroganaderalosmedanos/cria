@@ -2,7 +2,7 @@
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_341';
+const APP_VERSION = 'index_consolidado_4_6_155_344';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -114,6 +114,30 @@ async function apiLote_(ops, refrescar) {
   } catch (e) {}
   await aplicarRefrescos_((r && r.datos) || {}, refrescar || []);
   return r;
+}
+// v343 -- Número de versión del backend (ej. 36), pedido una sola vez. Lo usan
+// las pantallas que necesitan algo que solo existe desde cierta versión (el
+// número de un registro recién creado DENTRO de un texto, v36): con un
+// backend más viejo siguen por el camino de siempre.
+function backendVersion_() {
+  if (!S._backendVersionP) {
+    S._backendVersionP = apiCall('version')
+      .then(r => { const m = /v(\d+)\s*$/.exec(String(r && r.version || '')); return m ? Number(m[1]) : 0; })
+      .catch(() => { S._backendVersionP = null; return 0; });
+  }
+  return S._backendVersionP;
+}
+
+// v342 -- Crear UN registro y traer lo indicado en un solo viaje. Devuelve
+// true si se hizo por lote; false si el backend no tiene "lote" (quien llama
+// sigue con su camino de siempre). Si el backend rechaza el dato (ej. stock
+// insuficiente), tira el error con su mensaje, igual que apiCall.
+async function crearEnLote_(entity, data, refrescar) {
+  const lote = await apiLote_([{ op: 'create', entity: entity, data: data }], refrescar);
+  if (!lote) return false;
+  const r = lote.resultados && lote.resultados[0];
+  if (!r || !r.ok) throw new Error((r && r.error) || 'No se pudo grabar.');
+  return true;
 }
 // Pone en memoria lo que devolvió el lote. Si algo no vino (error al leerlo),
 // se pide por el camino de siempre.
@@ -1403,6 +1427,7 @@ async function init() {
     if (!S.page || S.page === 'setup') S.page = 'home';
     render(); // app navegable de inmediato
     if (!catLocal) autofetchCotizacion_();
+    backendVersion_(); // v343 -- se averigua de fondo, una vez
     // Precargar datos en paralelo sin bloquear la UI
     const precargaInicio_ = Promise.all([
       loadDashboard().catch(()=>{}),

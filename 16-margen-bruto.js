@@ -78,10 +78,10 @@ function htmlPorHa333_(o) {
     ${k('Margen bruto / ha', fm(o.margen / ha), '', o.margen >= 0 ? 'kpi-pos' : 'kpi-neg')}
     ${o.ten !== null && o.ten !== undefined ? k('Productivo / ha', fm((o.margen - o.ten) / ha)) + k('Tenencia / ha', fm(o.ten / ha)) : ''}
     ${o.costo ? k('Costo directo / ha', fnMoneda_(o.costo / ha, mon), 'alimentación + veterinaria + sueldos + honorarios') : ''}
-    ${o.act !== 'terminacion' && o.kg ? k('Kg producidos / ha', fn(o.kg / ha, 0) + ' kg') : ''}
+    ${o.kg ? k('Kg producidos / ha', fn(o.kg / ha, 0) + ' kg', o.act === 'terminacion' ? 'con alimento que viene de afuera' : '') : ''}
     ${C ? k('Cabezas / ha', fn((o.act === 'cria' ? C.cabSinPie : C.cab) / ha, 2) + ' cab/ha', o.act === 'cria' ? 'sin terneros al pie' : 'existencia media de la campaña') + k('Carga animal (EV / ha)', fn(C.ev / ha, 2) + ' EV/ha', 'equivalente vaca') : ''}
   </div>`;
-  if (C) h += `<div style="font-size:11px;color:var(--text3);margin-top:6px">Carga animal con la existencia media de la campaña: promedio de ${C.n} fechas (inicio ${fd(C.desde)}, cierre de cada mes y corte ${fd(C.hasta)}) = ${fn(o.act === 'cria' ? C.cabSinPie : C.cab, 0)} cab. y ${fn(C.ev, 0)} EV.${o.act === 'cria' ? ' Ternero al pie = 0 EV (va incluido en la vaca).' : ''}${o.act === 'terminacion' ? ' En Terminación no se muestran kg/ha: los corrales comen alimento que viene de afuera.' : ''} Hectáreas y coeficientes EV en <a href="javascript:void(0)" onclick="goto('superficie_actividad')">Hectáreas por actividad y EV</a>.</div>`;
+  if (C) h += `<div style="font-size:11px;color:var(--text3);margin-top:6px">Carga animal con la existencia media de la campaña: promedio de ${C.n} fechas (inicio ${fd(C.desde)}, cierre de cada mes y corte ${fd(C.hasta)}) = ${fn(o.act === 'cria' ? C.cabSinPie : C.cab, 0)} cab. y ${fn(C.ev, 0)} EV.${o.act === 'cria' ? ' Ternero al pie = 0 EV (va incluido en la vaca).' : ''}${o.act === 'terminacion' ? ' En Terminación los kg/ha son altos porque los corrales comen alimento que viene de afuera.' : ''} Hectáreas y coeficientes EV en <a href="javascript:void(0)" onclick="goto('superficie_actividad')">Hectáreas por actividad y EV</a>.</div>`;
   return h + `</div>`;
 }
 // ── Pantalla de carga: hectáreas por campaña/campo/actividad + coeficientes EV
@@ -1414,10 +1414,13 @@ function buildMargenBruto() {
       const mg = U ? r.margenUSD : r.margen, tn = U ? (Number(d.tenUSD) || 0) : (Number(d.ten) || 0);
       const costo = (Number(dd.egAlim) || 0) + (Number(dd.egVet) || 0) + (Number(dd.egSueldos) || 0) + (Number(dd.egHonVet) || 0);
       let C = null; try { C = cargaMedia333_(rods[k], k, fIni, fechaStockGlobal_); } catch (e) { }
-      return { k, nom, ha, mg, tn, costo, kg: k === 'terminacion' ? null : (k === 'cria' ? kg.cria : kg.recria), cab: C ? (k === 'cria' ? C.cabSinPie : C.cab) : null, ev: C ? C.ev : null };
+      // v344 -- Terminación también muestra kg/ha (Crist, 09/12/2026)
+      const kgAct = k === 'cria' ? kg.cria : k === 'recria' ? kg.recria : kg.terminacion;
+      return { k, nom, ha, mg, tn, costo, kg: (kgAct === undefined ? null : kgAct), cab: C ? (k === 'cria' ? C.cabSinPie : C.cab) : null, ev: C ? C.ev : null };
     });
     const ha = lst.reduce((a, x) => a + x.ha, 0);
-    const tot = { k: 'total', nom: 'Total consolidado', ha, mg: U ? marTotalUSD : marTotal, tn: lst.reduce((a, x) => a + x.tn, 0), costo: lst.reduce((a, x) => a + x.costo, 0), kg: null,
+    const tot = { k: 'total', nom: 'Total consolidado', ha, mg: U ? marTotalUSD : marTotal, tn: lst.reduce((a, x) => a + x.tn, 0), costo: lst.reduce((a, x) => a + x.costo, 0),
+      kg: lst.every(x => x.kg !== null && x.kg !== undefined) ? lst.reduce((a, x) => a + Number(x.kg), 0) : null, // v344
       cab: lst.every(x => x.cab !== null) ? lst.reduce((a, x) => a + x.cab, 0) : null, ev: lst.every(x => x.ev !== null) ? lst.reduce((a, x) => a + x.ev, 0) : null };
     return { lst, tot, faltan: lst.filter(x => !(x.ha > 0)).map(x => x.nom) };
   }
@@ -1427,16 +1430,21 @@ function buildMargenBruto() {
     const fmS = v => (v < 0 ? '-' : '') + (moneda === 'USD' ? 'U$D ' : '$ ') + fn(Math.round(Math.abs(v)));
     const col = v => v >= 0 ? 'var(--green-text)' : 'var(--red-text)';
     const q = (v, ha) => ha > 0 && v !== null && v !== undefined ? v / ha : null;
-    let t = `<table class="dt"><thead><tr><th>Actividad</th><th class="tc">Hectáreas</th><th class="tc">Margen bruto / ha</th><th class="tc">Productivo / ha</th><th class="tc">Tenencia / ha</th><th class="tc">Costo directo / ha</th><th class="tc">Kg producidos / ha</th><th class="tc">Carga EV / ha</th><th class="tc">Cab / ha</th></tr></thead><tbody>`;
+    // v344 -- que entre en el recuadro: títulos en dos renglones, menos margen y,
+    // si la pantalla es angosta, barra para correr la tabla (antes "Cab / ha"
+    // quedaba afuera). Fila del total con el mismo fondo en todas las celdas.
+    const TH = 'style="white-space:normal;padding:8px 8px;line-height:1.25"';
+    const tdS = est => 'padding:9px 8px' + (est ? ';background:var(--bg2);font-weight:800' : '');
+    let t = `<div style="overflow-x:auto"><table class="dt"><thead><tr><th ${TH}>Actividad</th><th class="tc" ${TH}>Hectáreas</th><th class="tc" ${TH}>Margen bruto / ha</th><th class="tc" ${TH}>Productivo / ha</th><th class="tc" ${TH}>Tenencia / ha</th><th class="tc" ${TH}>Costo directo / ha</th><th class="tc" ${TH}>Kg producidos / ha</th><th class="tc" ${TH}>Carga EV / ha</th><th class="tc" ${TH}>Cab / ha</th></tr></thead><tbody>`;
     [...P.lst, P.tot].forEach(x => {
-      const est = x.k === 'total';
+      const est = x.k === 'total', S_ = tdS(est);
       const m = q(x.mg, x.ha), pr = q(x.mg - x.tn, x.ha), tn = q(x.tn, x.ha), co = q(x.costo, x.ha), kg = q(x.kg, x.ha), ev = q(x.ev, x.ha), cb = q(x.cab, x.ha);
-      t += `<tr${est ? ' style="background:var(--bg2);font-weight:800"' : ''}><td style="font-weight:600">${x.nom}</td><td class="tc">${x.ha > 0 ? fn(x.ha) : '—'}</td>
-        <td class="tc" style="font-weight:700;color:${m !== null ? col(m) : ''}">${m !== null ? fmS(m) : '—'}</td><td class="tc">${pr !== null ? fmS(pr) : '—'}</td><td class="tc">${tn !== null ? fmS(tn) : '—'}</td><td class="tc">${co !== null ? fmS(co) : '—'}</td>
-        <td class="tc">${kg !== null ? fn(kg, 0) + ' kg' : '—'}</td><td class="tc">${ev !== null ? fn(ev, 2) : '—'}</td><td class="tc">${cb !== null ? fn(cb, 2) : '—'}</td></tr>`;
+      t += `<tr><td style="${S_};font-weight:${est ? 800 : 600}">${x.nom}</td><td class="tc" style="${S_}">${x.ha > 0 ? fn(x.ha) : '—'}</td>
+        <td class="tc" style="${S_};font-weight:${est ? 800 : 700};color:${m !== null ? col(m) : ''}">${m !== null ? fmS(m) : '—'}</td><td class="tc" style="${S_}">${pr !== null ? fmS(pr) : '—'}</td><td class="tc" style="${S_}">${tn !== null ? fmS(tn) : '—'}</td><td class="tc" style="${S_}">${co !== null ? fmS(co) : '—'}</td>
+        <td class="tc" style="${S_}">${kg !== null ? fn(kg, 0) + ' kg' : '—'}</td><td class="tc" style="${S_}">${ev !== null ? fn(ev, 2) : '—'}</td><td class="tc" style="${S_}">${cb !== null ? fn(cb, 2) : '—'}</td></tr>`;
     });
-    t += `</tbody></table>
-      <div style="font-size:12px;color:var(--text2);margin-top:8px;line-height:1.5">ℹ Hectáreas de cada actividad en cada campo para esta campaña (Hectáreas por actividad y EV). El total usa el margen consolidado sobre ${fn(P.tot.ha)} ha. Carga animal con la existencia media de la campaña (inicio, cierre de cada mes y corte); en Cría las cabezas no incluyen terneros al pie y el ternero al pie es 0 EV. En Terminación no se muestran kg/ha: los corrales comen alimento que viene de afuera.${P.faltan.length ? ' <strong>Sin hectáreas:</strong> ' + P.faltan.join(', ') + '.' : ''}</div>`;
+    t += `</tbody></table></div>
+      <div style="font-size:12px;color:var(--text2);margin-top:8px;line-height:1.5">ℹ Hectáreas de cada actividad en cada campo para esta campaña (Hectáreas por actividad y EV). El total usa el margen consolidado sobre ${fn(P.tot.ha)} ha. Carga animal con la existencia media de la campaña (inicio, cierre de cada mes y corte); en Cría las cabezas no incluyen terneros al pie y el ternero al pie es 0 EV. En Terminación los kg/ha son altos porque los corrales comen alimento que viene de afuera (se dividen por las hectáreas de los corrales).${P.faltan.length ? ' <strong>Sin hectáreas:</strong> ' + P.faltan.join(', ') + '.' : ''}</div>`;
     return t;
   }
   // Formateador para los totales/subtotales principales: en modo U$S usa el

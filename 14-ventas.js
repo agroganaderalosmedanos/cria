@@ -221,11 +221,13 @@ function attachVentasEvents() {
     if (!data.campana_id) { toast('Elegí la campaña antes de registrar.', 'err'); return; }
     save.disabled = true;
     try {
-      await apiCall('create', { body: { entity: 'ventas', data } });
-      invalidateCache('ventas');
+      // v342 -- un solo viaje: graba y trae la lista de ventas
+      const enLote = await crearEnLote_('ventas', data, ['ventas']);
+      if (!enLote) await apiCall('create', { body: { entity: 'ventas', data } });
+      if (!enLote) invalidateCache('ventas');
       S.stock = null; S.dashboard = null; S._resultCria = null; S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null;
       toast('Venta registrada — ' + data.cant_animales + ' animales', 'ok');
-      await loadEntity('ventas', true);
+      if (!enLote) await loadEntity('ventas', true);
       render();
     } catch (err) { toast(err.message, 'err'); } finally { save.disabled = false; }
   };

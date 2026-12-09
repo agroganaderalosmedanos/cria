@@ -1181,6 +1181,8 @@ function attachMovimientosEvents() {
     }
     save.disabled = true;
     try {
+      // v342 -- un solo viaje: graba y trae movimientos y stock
+      if (await crearEnLote_('movimientos', data, ['movimientos', 'stock'])) { toast('Movimiento registrado', 'ok'); render(); return; }
       await apiCall('create', { body: { entity: 'movimientos', data } });
       invalidateCache('movimientos');
       toast('Movimiento registrado', 'ok');

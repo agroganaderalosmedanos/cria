@@ -283,6 +283,46 @@ function attachDestetesEvents() {
 
     save.disabled = true;
     try {
+      // v343 -- UN solo viaje (backend v36): destete + su traslado a Recría con
+      // el tag [deid:<número del destete>] que pone el backend. Si el destete no
+      // se graba, el traslado tampoco. Backend anterior a v36: camino viejo.
+      if ((await backendVersion_()) >= 36) {
+        const opsDe = [{ op: 'create', entity: 'destetes', grupo: 'D', data }];
+        let rodeoDestinoL = null;
+        if (trasladar && rodeoDestRecria) {
+          const rodeoMadre = rodeosTodos().find(r => String(r.rodeo_id) === String(data.rodeo_id));
+          const rodeoTern = rodeoMadre ? rodeosTodos().find(r => r.nombre === 'Terneros (' + rodeoMadre.nombre + ')' && String(r.campo_id) === String(rodeoMadre.campo_id)) : null;
+          const rodeoOrigen = rodeoTern || rodeoMadre;
+          rodeoDestinoL = rodeosTodos().find(r => String(r.rodeo_id) === String(rodeoDestRecria));
+          opsDe.push({ op: 'create', entity: 'movimientos', grupo: 'D', data: {
+            tipo: 'Traslado en bloque',
+            fecha: data.fecha,
+            campo_origen_id: rodeoOrigen ? rodeoOrigen.campo_id : '',
+            rodeo_origen_id: rodeoOrigen ? rodeoOrigen.rodeo_id : data.rodeo_id,
+            campo_destino_id: rodeoDestinoL ? rodeoDestinoL.campo_id : document.getElementById('de-trasl-campo')?.value,
+            rodeo_destino_id: rodeoDestRecria,
+            cantidad: data.total,
+            peso_prom_kg: peso,
+            campana_id: data.campana_id,
+            observaciones: '[deid:{{ref:0}}] Traslado por destete — ' + data.total + ' terneros (' + machos + ' machos, ' + hembras + ' hembras)',
+          } });
+        }
+        const loteDe = await apiLote_(opsDe, (trasladar && rodeoDestRecria) ? ['destetes', 'movimientos', 'stock'] : ['destetes']);
+        if (loteDe) {
+          const R = loteDe.resultados || [];
+          if (!R[0] || !R[0].ok) throw new Error((R[0] && R[0].error) || 'No se pudo grabar el destete.');
+          S.dashboard = null; S._resultCria = null;
+          S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null;
+          if (opsDe.length > 1) {
+            if (!R[1] || !R[1].ok) { render(); throw new Error('Destete registrado, pero el traslado a Recría no se pudo grabar: ' + ((R[1] && R[1].error) || 'sin respuesta')); }
+            toast('✓ Destete registrado y trasladado a "' + (rodeoDestinoL?.nombre || 'Recría') + '"', 'ok');
+          } else {
+            toast('Destete registrado — ' + data.total + ' terneros', 'ok');
+          }
+          render();
+          return;
+        }
+      }
       const deResult = await apiCall('create', { body: { entity: 'destetes', data } });
       const desteteId = deResult && deResult.id;
       invalidateCache('destetes');

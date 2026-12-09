@@ -599,7 +599,7 @@ function buildEngordeDashboard_(rodeosEng, fm) {
       ${kgTm.faltan.length ? `<div style="font-size:12px;color:var(--red);margin-top:6px">Sin peso: ${kgTm.faltan.join(' · ')}</div>` : ''}
     </details>
   </div>`;
-  try { h += htmlPorHa333_({ act: 'terminacion', campanaId: campanaIdEngActual_, campoId: campSelecField, corte: corteEng, margen, ten: S._ten333T, costo: costoProdTm, kg: null, moneda, rodeos: rodeosEngFilt }); } catch (e) { console.warn('por ha Terminación', e); } // v333
+  try { h += htmlPorHa333_({ act: 'terminacion', campanaId: campanaIdEngActual_, campoId: campSelecField, corte: corteEng, margen, ten: S._ten333T, costo: costoProdTm, kg: kgProdTm, moneda, rodeos: rodeosEngFilt }); /* v344 -- kg/ha también en Terminación */ } catch (e) { console.warn('por ha Terminación', e); } // v333
 
   // v314 -- "Alimentos consumidos" se sacó: está en 💲 Costos (ver por Producto)
 
