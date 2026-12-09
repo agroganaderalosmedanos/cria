@@ -306,8 +306,9 @@ async function goto(page) {
     // con el mismo motivo de cada una: ver historial v270/v271 y el bug de
     // compras_hacienda/productos/rodeo_productos de esta misma pantalla).
     // v340 -- lo que la precarga del inicio NO trae se pide YA, en paralelo con ella
-    const mbPropias = ['tactos', 'servicios', 'compras_hacienda', 'productos'].filter(e => !S.cache[e]).map(e => loadEntity(e).catch(() => {}));
-    if (!S.cache.fielddata_importados) mbPropias.push(loadEntity('fielddata_importados').catch(() => { S.cache.fielddata_importados = []; }));
+    // v341 -- con backend v35 la precarga ya las trae: no se piden dos veces
+    const mbPropias = S._sinLote ? ['tactos', 'servicios', 'compras_hacienda', 'productos'].filter(e => !S.cache[e]).map(e => loadEntity(e).catch(() => {})) : [];
+    if (S._sinLote && !S.cache.fielddata_importados) mbPropias.push(loadEntity('fielddata_importados').catch(() => { S.cache.fielddata_importados = []; }));
     if (S._precarga) { try { await S._precarga; } catch (err) { /* sigue */ } }
     await Promise.all(mbPropias);
     const mbLoads = [];
