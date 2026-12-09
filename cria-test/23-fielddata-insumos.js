@@ -243,6 +243,24 @@ function fdEquivKey_(campoId, nota) { return String(campoId) + '|' + fdNorm_(not
 // v261 -- Busca el registro del sistema que grabó (o marcó como ya cargado)
 // una fila importada: primero por el id guardado en la huella; si la huella
 // no lo tiene, por fecha + campo + cantidad + "Fielddata: <nota>".
+// v350 -- Última fecha de Fielddata ya procesada (grabada, ya cargada o descartada)
+// para un rubro y un campo. Una fila "nueva" con fecha anterior casi seguro es un
+// registro viejo que se corrigió en Fielddata: va a "¿Ya cargado?", no se graba sola.
+function fdUltimaFechaImportada_(rubro, campoId) {
+  let ult = '';
+  (S.cache.fielddata_importados || []).forEach(h => {
+    if (String(h.rubro) !== String(rubro) || String(h.campo_id) !== String(campoId) || String(h.huella || '').indexOf('sis|') === 0) return;
+    const f = String(h.fecha || '').slice(0, 10);
+    if (f > ult) ult = f;
+  });
+  return ult;
+}
+function fdMarcarFechaVieja_(it, rubro) {
+  const ult = fdUltimaFechaImportada_(rubro, it.campo_id);
+  if (!ult || !(String(it.fecha) < ult)) return;
+  it.estado = 'posible_dup'; it.grabable = true; it.registroId = it.registroId || '';
+  it.motivo = 'Fecha anterior a la última importación de este campo (' + fd(ult) + '): puede ser un registro viejo que se corrigió en Fielddata, y lo de antes ya está en la app con tus correcciones. Si es un registro nuevo cargado tarde, grabalo como nuevo.';
+}
 function fdRegistroDeHuella_(it, h, usados) {
   const entidad = it.clase === 'traslado' ? 'traslados_insumos' : (it.clase === 'consumo' ? 'consumos_insumos' : (it.clase === 'ingreso' ? 'compras_insumos' : ''));
   if (!entidad) return null;
@@ -412,6 +430,11 @@ function fdAnalizar_() {
         const reg = fdRegistroDeHuella_(it, h, it.clase === 'traslado' ? usadosT : (it.clase === 'ingreso' ? usadosCompra : usadosC));
         // v261 -- Ya importado, pero el registro del sistema quedó con OTRO
         // producto: se ofrece corregir el producto de ese registro.
+        // v350 -- corregido a mano en la app: no se toca
+        if (reg && String(reg.registro.producto_id) !== prodId && /\[editado\]/.test(String(reg.registro.observaciones || ''))) {
+          it.estado = 'importado'; it.motivo = 'Corregido a mano en la app (id ' + reg.id + '): no se toca.';
+          return;
+        }
         if (reg && String(reg.registro.producto_id) !== prodId) {
           it.estado = 'otro_producto'; it.registroId = reg.id; it.entidad = reg.entidad;
           const pa = productos.find(p => String(p.producto_id) === String(reg.registro.producto_id));
@@ -515,6 +538,7 @@ function fdAnalizar_() {
     if (falta) { it.estado = falta.indexOf('campaña') >= 0 ? 'revisar' : 'pendiente'; it.motivo = falta; return; }
     it.estado = 'nuevo'; it.motivo = it.clase === 'ingreso' ? 'Se graba como compra en ' + fdCampoNombre_(it.campo_id) + ', sin precio (queda marcada "Falta precio").' : (it.aviso || '');
   });
+  items.filter(it => it.estado === 'nuevo').forEach(it => fdMarcarFechaVieja_(it, st.rubro)); // v350
   // "Solo en el sistema": consumos del producto, desde la fecha elegida y en
   // los campos de los archivos subidos, que no se cruzaron con ninguna fila.
   st.soloSistema = consSis.filter(c => !usadosC.has(String(c.consumo_id)) && String(c.fecha || '') >= desde && camposCargados.has(String(c.campo_id)))
@@ -522,7 +546,8 @@ function fdAnalizar_() {
   // Selección por defecto: todo lo nuevo (lo de "Revisar" se decide a mano)
   const prevSel = st.sel || {};
   st.sel = {};
-  items.forEach(it => { if (it.estado === 'nuevo' || it.estado === 'otro_producto') st.sel[it.id] = prevSel[it.id] !== undefined ? prevSel[it.id] : true; else if (prevSel[it.id] && it.estado !== 'importado' && it.estado !== 'ya_cargado' && it.estado !== 'descartado') st.sel[it.id] = true; });
+  // v350 -- "Corregir producto" ya NO viene tildado: se decide a mano
+  items.forEach(it => { if (it.estado === 'nuevo') st.sel[it.id] = prevSel[it.id] !== undefined ? prevSel[it.id] : true; else if (prevSel[it.id] && it.estado !== 'importado' && it.estado !== 'ya_cargado' && it.estado !== 'descartado') st.sel[it.id] = true; });
   st.items = items;
   st.prodId = prodId;
 }

@@ -373,6 +373,12 @@ function openEditModal(entity, idCol, id) {
       const valorViejo = item[k] === undefined || item[k] === null ? '' : item[k];
       if (String(valorNuevo) === String(valorViejo)) delete data[k];
     });
+    // v350 -- Un insumo corregido a mano queda marcado "[editado]": el importador
+    // de Fielddata nunca le propone cambios (no pisa las correcciones de la app).
+    if (['consumos_insumos', 'compras_insumos', 'traslados_insumos'].includes(entity) && Object.keys(data).length && ('observaciones' in item)) {
+      const obsBase = String(data.observaciones !== undefined ? data.observaciones : (item.observaciones || ''));
+      if (!/\[editado\]/.test(obsBase)) data.observaciones = (obsBase ? obsBase + ' ' : '') + '[editado]';
+    }
     const saveBtn = document.getElementById('edit-modal-save');
     saveBtn.disabled = true;
     try {
