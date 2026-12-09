@@ -113,31 +113,35 @@ function buildVentas() {
     { key: 'precio_liq', label: '$/kg liq.', render: v => v ? fn(v) : '—' },
     { key: 'precio_proporcional_kg', label: '$/kg carne pactado', render: v => Number(v) > 0 ? fn(v) : '—' }, // v345 -- histórico
     { key: 'nro_liquidacion', label: 'N° liq.', render: v => v ? String(v) : '—' }, // v347
-    { key: 'bonif_total', label: 'Bonif. calidad', render: (v, row) => Number(v) > 0 ? '$ ' + fn(Math.round(v)) + (Number(row.bonif_kg) > 0 ? '<div style="font-size:10px;color:var(--text3)">$ ' + fn(row.bonif_kg, 2) + '/kg ' + (row.bonif_base === 'vivo' ? 'vivo' : 'carne') + '</div>' : '') : '—' }, // v348
+    { key: 'bonif_total', label: 'Bonif. calidad', render: (v, row) => Number(v) > 0 ? '$ ' + fn(Math.round(v)) + (Number(row.bonif_kg) > 0 ? '<div style="font-size:10px;color:var(--text3)">$ ' + fn(row.bonif_kg, 2) + '/kg ' + (row.bonif_base === 'vivo' ? 'vivo' : 'carne') + '</div>' : '') + (row.nro_ajuste ? '<div style="font-size:10px;color:var(--text3)">Aj. ' + row.nro_ajuste + '</div>' : '') : '—' }, // v348, v349 N° ajuste
     { key: 'rinde_pct', label: 'Rinde', render: v => Number(v) > 0 ? fn(v, 1) + ' %' : '—' },
     { key: 'importe_liq', label: 'Importe', render: v => v ? '$ ' + fn(v) : '—' },
+    { key: 'venta_id', label: 'Liquidación', render: v => `<button class="btn btn-secondary" style="font-size:11px;padding:2px 8px" onclick="abrirLiquidacion_('${v}')" title="Corregir N° de liquidación, kg, precio y bonificación">💰 Corregir</button>` }, // v349
   ], 'ventas', 'venta_id');
 
   // Modal de liquidación (oculto)
   h += `<div id="modal-liquidacion" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:1000;align-items:center;justify-content:center">
     <div style="background:var(--bg);border-radius:12px;padding:24px;max-width:520px;width:90%;box-shadow:0 8px 32px rgba(0,0,0,0.3)">
-      <div style="font-weight:700;font-size:16px;margin-bottom:16px">💰 Completar liquidación</div>
+      <div id="liq-titulo" style="font-weight:700;font-size:16px;margin-bottom:16px">💰 Completar liquidación</div>
       <div id="liq-info" style="font-size:12px;color:var(--text2);margin:-8px 0 12px"></div>
       <div class="fgrid">
         <div class="fg"><label>N° de liquidación</label><input type="text" id="liq-nro" placeholder="Ej: 0003-00012345"></div>
         <div class="fg"><label>Tipo</label>
           <select id="liq-tipo">
-            <option value="frigorifico">Frigorífico (con rinde)</option>
-            <option value="en_pie">En pie / directa</option>
+            <option value="frigorifico">Por kg de carne (con rinde)</option>
+            <option value="en_pie">Por kg vivo (sin rinde: vacas, en pie)</option>
           </select>
         </div>
         <div class="fg"><label id="liq-kg-label">Kg liquidados</label><input type="number" id="liq-kg" placeholder="Ej: 18744" min="0" oninput="calcLiqPreview_()"></div>
         <div class="fg"><label id="liq-precio-label">Precio $/kg liquidado</label><input type="number" id="liq-precio" placeholder="Ej: 4931" min="0" step="0.01" oninput="calcLiqPreview_()"></div>
         <div class="fg"><label>Importe de la hacienda $ <span class="opt">(kg × precio, se puede corregir)</span></label><input type="number" id="liq-importe" placeholder="Se calcula solo" oninput="this.dataset.tocado='1'; calcLiqPreview_()"></div>
-        <div class="fg" id="liq-rinde-wrap"><label>Rinde real % <span class="opt" id="liq-rinde-nota">(se calcula solo)</span></label><input type="number" id="liq-rinde" placeholder="Ej: 57.6" min="0" max="100" step="0.01" oninput="this.dataset.tocado='1'; calcLiqPreview_()"></div>
+        <div class="fg" id="liq-kgc-wrap"><label>Kg de carne <span class="opt">(del romaneo)</span></label><input type="number" id="liq-kgc" placeholder="Ej: 10797" min="0" step="0.01" oninput="calcLiqPreview_()"></div>
+        <div class="fg" id="liq-rinde-wrap"><label>Rinde real % <span class="opt" id="liq-rinde-nota">(kg carne ÷ kg vivos, se calcula solo)</span></label><input type="number" id="liq-rinde" placeholder="Ej: 57.6" min="0" max="100" step="0.01" oninput="this.dataset.tocado='1'; calcLiqPreview_()"></div>
+        <div class="fg" id="liq-pc-wrap"><label>Precio pactado $/kg de carne <span class="opt">(el de la salida, para comparar)</span></label><input type="number" id="liq-pc" placeholder="Ej: 8050" min="0" step="0.01" oninput="calcLiqPreview_()"></div>
       </div>
-      <div style="font-size:12px;font-weight:700;color:var(--text2);margin:6px 0 4px">Bonificación por calidad <span style="font-weight:400">(si la liquidación la trae)</span></div>
+      <div style="font-size:12px;font-weight:700;color:var(--text2);margin:6px 0 4px">Bonificación por calidad <span style="font-weight:400">(ajuste aparte, según el romaneo de calidad)</span></div>
       <div class="fgrid">
+        <div class="fg"><label>N° de ajuste</label><input type="text" id="liq-nro-ajuste" placeholder="Ej: 0001-00012144"></div>
         <div class="fg"><label>$ por kg</label><input type="number" id="liq-bonif-kg" placeholder="Ej: 500" min="0" step="0.01" oninput="S._liqBonifUlt='kg'; calcLiqPreview_()"></div>
         <div class="fg"><label>Sobre</label><select id="liq-bonif-base" onchange="calcLiqPreview_()"><option value="carne">kg de carne</option><option value="vivo">kg vivos</option></select></div>
         <div class="fg"><label>Total $</label><input type="number" id="liq-bonif-total" placeholder="Ej: 5432588" min="0" step="0.01" oninput="S._liqBonifUlt='total'; calcLiqPreview_()"></div>
@@ -206,20 +210,49 @@ function attachVentasEvents() {
     if (modal) modal.style.display = 'flex';
     const ventaL = (S.cache.ventas || []).find(v => String(v.venta_id) === String(id)) || {};
     S._liqVenta = ventaL;
-    ['liq-nro', 'liq-kg', 'liq-precio', 'liq-importe', 'liq-rinde', 'liq-bonif-kg', 'liq-bonif-total'].forEach(k => { const e = document.getElementById(k); if (e) { e.value = ''; delete e.dataset.tocado; } });
+    ['liq-nro', 'liq-kg', 'liq-precio', 'liq-importe', 'liq-rinde', 'liq-kgc', 'liq-nro-ajuste', 'liq-bonif-kg', 'liq-bonif-total'].forEach(k => { const e = document.getElementById(k); if (e) { e.value = ''; delete e.dataset.tocado; } });
     S._liqBonifUlt = null; const bb = document.getElementById('liq-bonif-base'); if (bb) bb.value = 'carne';
     if (ventaL.nro_liquidacion) document.getElementById('liq-nro').value = ventaL.nro_liquidacion;
-    const pc = Number(ventaL.precio_proporcional_kg) || 0;
+    let pc = Number(ventaL.precio_proporcional_kg) || 0;
+    // v349 -- CORREGIR una liquidación ya cargada: se precargan sus datos.
+    const yaLiq = String(ventaL.estado || '').toLowerCase() === 'liquidado';
+    document.getElementById('liq-titulo').textContent = yaLiq ? '💰 Corregir liquidación' : '💰 Completar liquidación';
+    if (yaLiq) {
+      const g = k => document.getElementById(k);
+      const kgL = Number(ventaL.kg_vivos_frigorifico) || Number(ventaL.kg_liquidados) || 0;
+      const prL = Number(ventaL.precio_liq) || 0;
+      const bon = Number(ventaL.bonif_total) || 0;
+      const impHac = (Number(ventaL.importe_liq) || 0) - bon;
+      if (kgL) g('liq-kg').value = kgL;
+      // Liquidaciones viejas guardaban en precio_liq el precio por kg de CARNE (no cierra kg vivos × precio):
+      // en ese caso no se precarga como precio por kg vivo y se usa como precio pactado si falta.
+      if (kgL && prL && Math.abs(kgL * prL - impHac) <= Math.max(1, impHac * 0.005)) g('liq-precio').value = prL;
+      else if (prL && !pc && ventaEsFrigorifico_(ventaL)) pc = prL;
+      // importe corregido a mano (difiere unos pesos de kg × precio): se respeta; si no, se recalcula solo
+      if (impHac > 0 && Number(g('liq-precio').value) && Math.abs(kgL * Number(g('liq-precio').value) - impHac) > 1) { g('liq-importe').value = Math.round(impHac * 100) / 100; g('liq-importe').dataset.tocado = '1'; }
+      if (kgL && Number(ventaL.rinde_pct) > 0 && ventaEsFrigorifico_(ventaL)) g('liq-kgc').value = Math.round(kgL * Number(ventaL.rinde_pct) / 100);
+      if (ventaL.nro_ajuste) g('liq-nro-ajuste').value = ventaL.nro_ajuste;
+      if (bon) {
+        g('liq-bonif-total').value = bon; S._liqBonifUlt = 'total';
+        if (ventaL.bonif_base === 'vivo') g('liq-bonif-base').value = 'vivo';
+      }
+    }
+    document.getElementById('liq-pc').value = pc || '';
     document.getElementById('liq-info').innerHTML = rodeoNombre(ventaL.rodeo_id) + ' · ' + fd(ventaL.fecha_salida) + ' · ' + fn(ventaL.cant_animales) + ' cab.' +
       (Number(ventaL.peso_campo_kg) > 0 ? ' · ' + fn(ventaL.peso_campo_kg) + ' kg vivos salidos del campo' : '') +
       (pc ? '<br>Precio pactado: <b>$ ' + fn(pc) + ' por kg de carne</b>' + (Number(ventaL.rinde_pct) > 0 ? ' · rinde estimado ' + fn(ventaL.rinde_pct, 1) + '%' : '') : '');
     const ajustarTipo_ = () => {
       const esFrigo = document.getElementById('liq-tipo').value === 'frigorifico';
       document.getElementById('liq-rinde-wrap').style.display = esFrigo ? 'flex' : 'none';
+      document.getElementById('liq-pc-wrap').style.display = esFrigo ? 'flex' : 'none';
+      document.getElementById('liq-kgc-wrap').style.display = esFrigo ? 'flex' : 'none';
+      // v349 -- venta por kg vivo: no hay kg de carne, la bonificación va sobre kg vivos
+      const bb2 = document.getElementById('liq-bonif-base');
+      if (bb2) { bb2.querySelector('option[value="carne"]').disabled = !esFrigo; if (!esFrigo) bb2.value = 'vivo'; }
       document.getElementById('liq-kg-label').textContent = esFrigo ? 'Kg vivos liquidados (balanza del frigorífico)' : 'Kg liquidados';
       document.getElementById('liq-precio-label').textContent = esFrigo ? 'Precio $/kg vivo (el de la liquidación)' : 'Precio $/kg liquidado';
       const nota = document.getElementById('liq-rinde-nota');
-      if (nota) nota.textContent = esFrigo && pc ? '(importe ÷ $ ' + fn(pc) + ' = kg de carne; ÷ kg vivos)' : '(cargalo de la liquidación)';
+      if (nota) nota.textContent = esFrigo ? '(kg carne ÷ kg vivos, se calcula solo)' : '(cargalo de la liquidación)';
     };
     document.getElementById('liq-tipo').value = ventaEsFrigorifico_(ventaL) || pc ? 'frigorifico' : (ventaL.tipo_liquidacion === 'en_pie' ? 'en_pie' : 'frigorifico');
     document.getElementById('liq-tipo').onchange = () => { ajustarTipo_(); calcLiqPreview_(); };
@@ -288,17 +321,25 @@ function attachVentasEvents() {
     const precio = Number(g('liq-precio')?.value) || 0;
     const prev = g('liq-preview'), impEl = g('liq-importe'), rEl = g('liq-rinde');
     const esFrigo = g('liq-tipo')?.value === 'frigorifico';
-    const pc = Number(S._liqVenta && S._liqVenta.precio_proporcional_kg) || 0;
+    const pc = Number(g('liq-pc')?.value) || 0; // v349 -- editable en la ventana
     if (impEl && impEl.dataset.tocado !== '1') impEl.value = kg && precio ? Math.round(kg * precio * 100) / 100 : '';
     const imp = Number(impEl && impEl.value) || 0;
     const lineas = [];
     if (kg && precio) lineas.push(fn(kg) + ' kg × $ ' + fn(precio, 2) + '/kg = $ ' + fn(Math.round(kg * precio)));
     // kg de carne: por el precio de carne pactado, o por el rinde cargado a mano
+    // v349 -- kg de carne: los del ROMANEO (lo correcto); si no están, por el precio pactado o por el rinde a mano
     let kgCarne = null;
-    if (esFrigo && pc && imp && kg) {
+    const kgcIn = Number(g('liq-kgc')?.value) || 0;
+    if (esFrigo && kgcIn && kg) {
+      kgCarne = kgcIn;
+      if (rEl) { rEl.value = Math.round(kgCarne / kg * 10000) / 100; delete rEl.dataset.tocado; }
+      const pBase = imp ? imp / kgCarne : 0;
+      lineas.push(fn(kgCarne) + ' kg de carne ÷ ' + fn(kg) + ' kg vivos → rinde ' + fn(kgCarne / kg * 100, 2) + '%');
+      if (pBase) lineas.push('Precio base: $ ' + fn(pBase, 2) + ' por kg de carne' + (pc ? (Math.abs(pBase - pc) <= Math.max(1, pc * 0.002) ? ' ✓ igual al pactado' : ' <span style="color:var(--red-text)">⚠ pactado $ ' + fn(pc, 2) + '</span>') : ''));
+    } else if (esFrigo && pc && imp && kg) {
       kgCarne = imp / pc;
       if (rEl && rEl.dataset.tocado !== '1') rEl.value = Math.round(kgCarne / kg * 10000) / 100;
-      lineas.push('= ' + fn(Math.round(kgCarne)) + ' kg de carne a $ ' + fn(pc) + ' → rinde ' + fn(kgCarne / kg * 100, 2) + '%');
+      lineas.push('= ' + fn(Math.round(kgCarne)) + ' kg de carne a $ ' + fn(pc) + ' → rinde ' + fn(kgCarne / kg * 100, 2) + '% <span style="color:var(--text3);font-weight:400">(cargá los kg de carne del romaneo para el rinde exacto)</span>');
     } else if (esFrigo && kg && Number(rEl && rEl.value) > 0) kgCarne = kg * Number(rEl.value) / 100;
     // bonificación
     const base = g('liq-bonif-base')?.value === 'vivo' ? kg : kgCarne;
@@ -308,7 +349,7 @@ function attachVentasEvents() {
       else if (S._liqBonifUlt === 'total') bKgEl.value = Number(bTotEl.value) > 0 ? Math.round(Number(bTotEl.value) / base * 100) / 100 : '';
     }
     const bonif = Number(bTotEl && bTotEl.value) || 0;
-    if (bonif) lineas.push('+ bonificación $ ' + fn(Math.round(bonif)) + (Number(bKgEl.value) > 0 ? ' ($ ' + fn(bKgEl.value, 2) + ' por kg ' + (g('liq-bonif-base').value === 'vivo' ? 'vivo' : 'de carne') + ')' : ''));
+    if (bonif) lineas.push('+ bonificación $ ' + fn(Math.round(bonif)) + (Number(bKgEl.value) > 0 ? ' ($ ' + fn(bKgEl.value, 2) + ' por kg ' + (g('liq-bonif-base').value === 'vivo' ? 'vivo' : 'de carne') + ')' : '') + (imp ? ' · ' + fn(bonif / imp * 100, 2) + '% sobre la hacienda' : ''));
     if (imp || bonif) lineas.push('IMPORTE TOTAL: $ ' + fn(Math.round(imp + bonif)));
     if (prev) prev.innerHTML = lineas.join('<br>');
   };
@@ -322,6 +363,8 @@ function attachVentasEvents() {
     const precio = Number(document.getElementById('liq-precio').value) || 0;
     const importe = Number(document.getElementById('liq-importe').value) || Math.round(kg * precio * 100) / 100;
     const nro = String(document.getElementById('liq-nro')?.value || '').trim();
+    const nroAj = String(document.getElementById('liq-nro-ajuste')?.value || '').trim(); // v349
+    const kgcIn = Number(document.getElementById('liq-kgc')?.value) || 0; // v349 -- kg de carne del romaneo
     const bonifTotal = Math.round((Number(document.getElementById('liq-bonif-total')?.value) || 0) * 100) / 100; // v348
     const bonifKg = Number(document.getElementById('liq-bonif-kg')?.value) || 0;
     const bonifBase = document.getElementById('liq-bonif-base')?.value === 'vivo' ? 'vivo' : 'carne';
@@ -333,15 +376,24 @@ function attachVentasEvents() {
       const otra = (S.cache.ventas || []).find(v => String(v.venta_id) !== String(id) && String(v.nro_liquidacion || '').trim().toLowerCase() === nro.toLowerCase());
       if (otra && !confirm('⚠ La liquidación N° ' + nro + ' ya está cargada en otra venta (' + fd(otra.fecha_salida) + ', ' + rodeoNombre(otra.rodeo_id) + ', ' + fn(otra.cant_animales) + ' cab.).\n\n¿Grabar igual?')) return;
     }
+    if (nroAj) {
+      const otraA = (S.cache.ventas || []).find(v => String(v.venta_id) !== String(id) && String(v.nro_ajuste || '').trim().toLowerCase() === nroAj.toLowerCase());
+      if (otraA && !confirm('⚠ El ajuste N° ' + nroAj + ' ya está cargado en otra venta (' + fd(otraA.fecha_salida) + ', ' + rodeoNombre(otraA.rodeo_id) + ').\n\n¿Grabar igual?')) return;
+    }
     // v345 -- se mandan SOLO los datos de la liquidación (antes iba la venta
     // entera, y el backend volvía a validar stock sin necesidad) y en un viaje.
     // v348 -- importe_liq = hacienda + bonificación (es lo que suma en todos los márgenes)
     const data = { tipo_liquidacion: tipo, kg_liquidados: kg, rinde_pct: tipo === 'frigorifico' ? rinde : (Number(venta.rinde_pct) || ''), precio_liq: precio, importe_liq: Math.round((importe + bonifTotal) * 100) / 100, estado: 'liquidado' };
     if (tipo === 'frigorifico') data.kg_vivos_frigorifico = kg; // v347 -- kg vivos de la balanza del frigorífico
+    if (tipo === 'frigorifico' && kgcIn) data.rinde_pct = Math.round(kgcIn / kg * 1000000) / 10000; // v349 -- rinde exacto del romaneo (4 decimales: kg carne = kg vivos × rinde)
+    const pcNuevo = Number(document.getElementById('liq-pc')?.value) || 0; // v349
+    if (tipo === 'frigorifico' && pcNuevo && pcNuevo !== (Number(venta.precio_proporcional_kg) || 0)) data.precio_proporcional_kg = pcNuevo;
     // v347 -- el N° de liquidación necesita backend v37 (columna nueva)
     const bv = await backendVersion_();
     if (nro && bv >= 37) data.nro_liquidacion = nro;
     else if (nro) setTimeout(() => toast('Ojo: el N° de liquidación no se guardó porque el backend es anterior a v37. El resto de la liquidación sí.', 'err'), 1500);
+    if (bv >= 39) data.nro_ajuste = bonifTotal ? nroAj : '';
+    else if (nroAj) setTimeout(() => toast('Ojo: el N° de ajuste no se guardó porque el backend es anterior a v39.', 'err'), 3500);
     if (bv >= 38) { data.bonif_total = bonifTotal || ''; data.bonif_kg = bonifTotal ? bonifKg : ''; data.bonif_base = bonifTotal ? bonifBase : ''; }
     else if (bonifTotal) setTimeout(() => toast('Ojo: la bonificación ($ ' + fn(bonifTotal) + ') quedó sumada en el importe, pero su detalle no se guardó porque el backend es anterior a v38.', 'err'), 2500);
     try {
