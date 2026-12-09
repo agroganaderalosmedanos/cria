@@ -2,7 +2,7 @@
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_339';
+const APP_VERSION = 'index_consolidado_4_6_155_340';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -1226,7 +1226,19 @@ function rodeosConStockTodosCampos_() {
 }
 
 async function loadCatalogs() {
-  aplicarCatalogos_(await apiCall('catalog'));
+  const cat = await apiCall('catalog');
+  aplicarCatalogos_(cat);
+  // v340 -- copia en esta compu para abrir la app al instante la próxima vez
+  try { localStorage.setItem(CAT_LOCAL_KEY_, JSON.stringify({ guardado: Date.now(), data: cat })); } catch (e) { /* sin lugar: no pasa nada */ }
+}
+// v340 -- CATÁLOGOS GUARDADOS EN LA COMPU. Abrir la app esperaba ~6 segundos el
+// pedido 'catalog' (rodeos, campos, productos, cotizaciones...) antes de mostrar
+// nada. Ahora, si hay una copia guardada de la vez anterior, la app abre YA con
+// esa copia y pide la fresca de fondo; cuando llega, si algo cambió, se
+// recalculan los tableros. El Margen Bruto espera siempre la fresca.
+const CAT_LOCAL_KEY_ = 'lm_catalogos_v1';
+function catalogosGuardados_() {
+  try { const c = JSON.parse(localStorage.getItem(CAT_LOCAL_KEY_) || 'null'); return c && c.data ? c.data : null; } catch (e) { return null; }
 }
 // v338 -- separado de loadCatalogs para poder usarlo con lo que devuelve un lote
 function aplicarCatalogos_(cat) {
@@ -1335,11 +1347,24 @@ async function init() {
   try {
     S._loadingMsg = 'Cargando catálogos…';
     render();
-    await loadCatalogs();
+    let catFresco = null; // v340
+    const catLocal = catalogosGuardados_();
+    if (catLocal) {
+      aplicarCatalogos_(catLocal);
+      const antes = JSON.stringify(catLocal);
+      catFresco = loadCatalogs().then(() => {
+        let cambio = true;
+        try { cambio = JSON.stringify(JSON.parse(localStorage.getItem(CAT_LOCAL_KEY_)).data) !== antes; } catch (e) {}
+        if (cambio) { S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; S.indicesData = null; render(); }
+        autofetchCotizacion_(); // después de la fresca: así no duplica la cotización del día
+      }).catch(err => { toast('No se pudieron actualizar los catálogos: ' + err.message + ' (se usan los guardados)', 'err'); });
+    } else {
+      await loadCatalogs();
+    }
     S._loading = false;
     if (!S.page || S.page === 'setup') S.page = 'home';
     render(); // app navegable de inmediato
-    autofetchCotizacion_();
+    if (!catLocal) autofetchCotizacion_();
     // Precargar datos en paralelo sin bloquear la UI
     const precargaInicio_ = Promise.all([
       loadDashboard().catch(()=>{}),
@@ -1371,6 +1396,7 @@ async function init() {
         return migrarConfigCorralLegacy_();
       }).catch(()=>{}),
       loadCorralesStock().catch(()=>{}),
+      catFresco, // v340 -- la precarga termina recién con los catálogos frescos
     ]).then(()=>{ render(); });
     S._precarga = precargaInicio_; // v339 -- para que una pantalla pueda esperarla en vez de pedir lo mismo de nuevo
   } catch (err) {

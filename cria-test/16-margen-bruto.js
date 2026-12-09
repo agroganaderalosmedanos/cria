@@ -188,8 +188,13 @@ function periodoPreset_(preset) {
 }
 
 async function calcularMargenBruto_() {
+  // v340 -- Antes se le pedía al backend un cálculo ('margenBruto', ~6 segundos)
+  // cuyo resultado NO se usaba en ningún lado: la pantalla calcula todo en el
+  // navegador (calcMargenCriaCampana_, calcMargenRecriaCampana_,
+  // calcMargenTerminacionCampana_). S.margenBruto quedó solo como marca de
+  // "ya se preparó esta pantalla"; se deja la marca sin hacer el viaje.
   const { desde, hasta } = S.margenBrutoPeriodo;
-  S.margenBruto = await apiCall('margenBruto', { params: { desde, hasta } });
+  S.margenBruto = { local: true, desde, hasta };
 }
 
 // Convierte ventas e insumos a dólares usando la cotización BNA vigente en la fecha de CADA línea

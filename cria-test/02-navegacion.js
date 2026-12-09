@@ -305,7 +305,11 @@ async function goto(page) {
     // falte AL MISMO TIEMPO. Mismos datos que antes (lista completa de abajo,
     // con el mismo motivo de cada una: ver historial v270/v271 y el bug de
     // compras_hacienda/productos/rodeo_productos de esta misma pantalla).
+    // v340 -- lo que la precarga del inicio NO trae se pide YA, en paralelo con ella
+    const mbPropias = ['tactos', 'servicios', 'compras_hacienda', 'productos'].filter(e => !S.cache[e]).map(e => loadEntity(e).catch(() => {}));
+    if (!S.cache.fielddata_importados) mbPropias.push(loadEntity('fielddata_importados').catch(() => { S.cache.fielddata_importados = []; }));
     if (S._precarga) { try { await S._precarga; } catch (err) { /* sigue */ } }
+    await Promise.all(mbPropias);
     const mbLoads = [];
     ['precios_internos', 'campanas', 'ventas', 'egresos_recria', 'consumos_insumos', 'destetes', 'movimientos', 'sueldos',
      'mortandad', 'abortos', 'tactos', 'servicios', 'pesadas', 'compras_hacienda', 'compras_insumos', 'pariciones',
