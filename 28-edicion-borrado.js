@@ -5,6 +5,27 @@ function attachTableDeleteEvents(entity, idCol) {
     btn.onclick = async () => {
       if (!confirm('¿Eliminar este registro?')) return;
       try {
+        // v338 -- UN solo viaje (backend v35): borra y trae de vuelta todo lo que
+        // antes se pedía uno atrás del otro. Abortos sigue por el camino de
+        // siempre (primero hay que buscar y borrar su traslado vinculado).
+        if (entity !== 'abortos') {
+          const ENTIDADES_AFECTAN_DASHBOARD_L = ['servicios', 'tactos', 'pariciones', 'destetes', 'abortos', 'mortandad'];
+          const refr = [entity];
+          if (ENTIDADES_AFECTAN_DASHBOARD_L.includes(entity)) refr.push('dashboard');
+          if (entity === 'pariciones') refr.push('movimientos');
+          if (entity === 'movimientos' || entity === 'ventas' || entity === 'mortandad' || entity === 'pariciones') refr.push('stock');
+          if (entity === 'compras_insumos' || entity === 'consumos_insumos' || entity === 'productos') refr.push('stockProductos');
+          if (entity === 'productos' || entity === 'campos' || entity === 'rodeos' || entity === 'compradores') refr.push('catalog');
+          const lote = await apiLote_([{ op: 'delete', entity, id: btn.dataset.del }], refr);
+          if (lote) {
+            const res0 = lote.resultados && lote.resultados[0];
+            if (!res0 || !res0.ok) throw new Error((res0 && res0.error) || 'No se pudo eliminar.');
+            toast('Registro eliminado', 'ok');
+            if (entity === 'precios_internos' || entity === 'destetes' || entity === 'ventas') { S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; }
+            render();
+            return;
+          }
+        }
         await apiCall('delete', { body: { entity, id: btn.dataset.del } });
         invalidateCache(entity);
         toast('Registro eliminado', 'ok');
@@ -354,6 +375,29 @@ function openEditModal(entity, idCol, id) {
     const saveBtn = document.getElementById('edit-modal-save');
     saveBtn.disabled = true;
     try {
+      // v338 -- UN solo viaje (backend v35): graba el cambio y trae de vuelta lo
+      // mismo que antes se pedía aparte. Abortos sigue por el camino de siempre
+      // (tiene que actualizar primero su traslado vinculado).
+      if (entity !== 'abortos') {
+        const ENTIDADES_AFECTAN_DASHBOARD_L = ['servicios', 'tactos', 'pariciones', 'destetes', 'abortos', 'mortandad'];
+        const refr = [entity];
+        if (entity === 'pariciones') refr.push('movimientos', 'mortandad');
+        if (entity === 'pariciones' || entity === 'movimientos') refr.push('stock');
+        if (ENTIDADES_AFECTAN_DASHBOARD_L.includes(entity)) refr.push('dashboard');
+        if (entity === 'compras_insumos' || entity === 'consumos_insumos' || entity === 'traslados_insumos' || entity === 'ajustes_insumos' || entity === 'productos') refr.push('stockProductos');
+        if (entity === 'productos' || entity === 'campos' || entity === 'rodeos' || entity === 'compradores') refr.push('catalog');
+        const lote = await apiLote_([{ op: 'update', entity, id, data }], refr.filter((k, i) => refr.indexOf(k) === i));
+        if (lote) {
+          const res0 = lote.resultados && lote.resultados[0];
+          if (!res0 || !res0.ok) throw new Error((res0 && res0.error) || 'No se pudo guardar.');
+          toast('Registro actualizado', 'ok');
+          if (entity === 'movimientos') { S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; }
+          if (entity === 'precios_internos' || entity === 'destetes' || entity === 'ventas') { S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; }
+          closeModal();
+          render();
+          return;
+        }
+      }
       await apiCall('update', { body: { entity, id, data } });
       invalidateCache(entity);
       // OJO — bug encontrado por el usuario: editar un Aborto (por ejemplo,

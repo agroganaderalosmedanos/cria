@@ -503,7 +503,21 @@ async function fvGrabar_() {
   if (!confirm('¿Grabar ' + plan.length + ' línea' + (plan.length > 1 ? 's' : '') + ' de las facturas?\n\n' + txt + '\n\nRevisá los precios: son por ' + 'unidad (cc, dosis…) y sin IVA.')) return;
   st.grabando = true; st.log = []; render();
   let ok = 0, err = 0, nuevos = 0, honOk = 0;
-  for (const p of plan) {
+  // v338 -- TODA LA FACTURA EN UN SOLO VIAJE (backend v35). Antes cada línea
+  // eran 2 o 3 viajes seguidos a Apps Script (1 a 3 segundos cada uno). Se
+  // arman las mismas grabaciones, en el mismo orden y con los mismos datos, y
+  // el backend las hace todas juntas. Cada línea es un "grupo": si un paso de
+  // una línea falla, el resto de ESA línea no se hace y las demás siguen
+  // (igual que antes). Si el backend es anterior a v35, sigue el camino viejo.
+  let loteFv = null;
+  try { loteFv = await fvGrabarEnLote_(plan, actNom, fq); }
+  catch (e) {
+    // Error de conexión: no se sabe si llegó a grabarse. NO se reintenta solo.
+    loteFv = { ok: 0, err: plan.length, nuevos: 0, honOk: 0, errorRed: true };
+    st.log.push({ ok: false, txt: 'Error de conexión al grabar (' + e.message + '). Puede que se haya grabado igual: revisá Compras de insumos antes de volver a grabar esta factura.' });
+  }
+  if (loteFv) { ok = loteFv.ok; err = loteFv.err; nuevos = loteFv.nuevos; honOk = loteFv.honOk; }
+  if (!loteFv) for (const p of plan) {
     const f = p.f, l = p.l, c = p.calc;
     const prov = f.proveedor || ('CUIT ' + f.cuit);
     const nroFac = f.pv + '-' + f.nro;
@@ -571,13 +585,102 @@ async function fvGrabar_() {
   }
   st.log.unshift({ ok: !err, txt: 'Líneas grabadas: ' + ok + (honOk ? ' · honorarios: ' + honOk : '') + (nuevos ? ' · productos nuevos: ' + nuevos : '') + (err ? ' · con error: ' + err : '') });
   S.stockProductos = null; S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null;
-  try {
+  if (!loteFv || loteFv.errorRed) try {
     await Promise.all([loadEntity('compras_insumos', true), loadEntity('fielddata_importados', true), loadEntity('fielddata_equivalencias', true), loadEntity('sueldos', true)]);
     if (nuevos) await loadCatalogs();
   } catch (e) { /* si falla la recarga, se ve al volver a entrar */ }
   st.grabando = false;
   toast(err ? 'Grabado con errores: revisá el resultado' : 'Líneas grabadas', err ? 'err' : 'ok');
   render();
+}
+
+// v338 -- Arma todas las grabaciones de la factura y las manda en un lote.
+// Devuelve null si el backend no tiene "lote" (anterior a v35).
+async function fvGrabarEnLote_(plan, actNom, fq) {
+  const st = S.fv;
+  const ops = [], lineas = [];
+  const nuevosRef = {}; // nombre normalizado -> índice de la operación que crea el producto
+  const nuevosNombre = {};
+  plan.forEach((p, j) => {
+    const f = p.f, l = p.l, c = p.calc;
+    const prov = f.proveedor || ('CUIT ' + f.cuit);
+    const nroFac = f.pv + '-' + f.nro;
+    const g = 'L' + j;
+    const info = { p, prov, nroFac, desde: ops.length, idxProd: null, nombreProd: '', precio: 0 };
+    if (p.tipo === 'hon' || p.tipo === 'gasto') {
+      const esHon = p.tipo === 'hon';
+      const idx = ops.length;
+      ops.push({ op: 'create', entity: 'sueldos', grupo: g, data: { periodo: f.fecha.slice(0, 7), campo_id: '', monto: Math.round(Number(l.total) * 100) / 100,
+        observacion: 'Factura ' + prov + ' ' + nroFac + ': ' + l.desc + (l.iatf ? ' [iatf]' : ''), fecha_carga: today(),
+        dist_cria: esHon ? (l.act === 'cria' ? 100 : 0) : 100, dist_recria: esHon && l.act === 'recria' ? 100 : 0, dist_engorde: esHon && l.act === 'engorde' ? 100 : 0, dist_estructura: 0,
+        concepto: esHon ? CONCEPTO_HON_VET_ : CONCEPTO_GASTO_VET_ } });
+      ops.push({ op: 'importarFielddata', grupo: g, body: { items: [{ accion: 'marcar', estado: 'ya_cargado', huellas: [fvHuellaLinea_(f, p.j)], campo_id: '', fecha: f.fecha, rubro: 'factura_vet',
+        entity: 'sueldos', registro_id: '$ref:' + idx,
+        detalle: (esHon ? 'Honorarios' : 'Gasto veterinaria Cría') + ' — factura ' + prov + ' ' + nroFac + ' — ' + l.desc }], equivalencias: [] } });
+    } else if (p.tipo === 'no') {
+      ops.push({ op: 'importarFielddata', grupo: g, body: { items: [{ accion: 'marcar', estado: 'descartado', huellas: [fvHuellaLinea_(f, p.j)], campo_id: '', fecha: f.fecha, rubro: 'factura_vet',
+        entity: '', registro_id: '', detalle: (l.clase === 'no' ? 'Estructura (no va)' : 'Sin importe') + ' — factura ' + prov + ' ' + nroFac + ' — ' + l.desc }], equivalencias: [] } });
+    } else {
+      let pid = c.prod ? String(c.prod.producto_id) : '';
+      info.nombreProd = c.prod ? c.prod.nombre : '';
+      if (l.prod === '__nuevo') {
+        info.nombreProd = l.nuevoNombre.trim();
+        const ya = ((S.catalogs && S.catalogs.productos) || []).find(x => fvNormTxt_(x.nombre) === fvNormTxt_(l.nuevoNombre));
+        if (ya) { pid = String(ya.producto_id); info.nombreProd = ya.nombre; }
+        else {
+          const key = fvNormTxt_(l.nuevoNombre);
+          if (nuevosRef[key] === undefined) {
+            nuevosRef[key] = ops.length; info.idxProd = ops.length; nuevosNombre[key] = l.nuevoNombre.trim();
+            ops.push({ op: 'create', entity: 'productos', grupo: g, data: { nombre: l.nuevoNombre.trim(), categoria: 'Veterinaria', unidad: l.nuevaUnidad, activo: true, por_campo: false, materia_seca_pct: '' } });
+          }
+          pid = '$refstr:' + nuevosRef[key]; // texto, igual que antes (String(r.id))
+          info.nombreProd = nuevosNombre[key];
+        }
+      }
+      const precio = Math.round(c.precioU * 10000) / 10000;
+      info.precio = precio;
+      p.absorber.forEach(x => {
+        ops.push({ op: 'update', entity: 'compras_insumos', id: x.compra_id, grupo: g, data: { precio_unitario: precio, proveedor: prov,
+          observaciones: (String(x.observaciones || '').replace(/\s*—?\s*FALTA PRECIO \(completar con la factura\)/i, '') + ' · Precio de la factura ' + prov + ' ' + nroFac).trim() } });
+      });
+      const idxCompra = ops.length;
+      ops.push({ op: 'create', entity: 'compras_insumos', grupo: g, data: {
+        fecha: f.fecha, producto_id: pid, cantidad: c.stockFD ? 0 : p.entra, precio_unitario: precio, proveedor: prov,
+        observaciones: 'Factura ' + prov + ' ' + nroFac + ': ' + fq(l.cant) + ' × ' + fq(l.envase) + ' ' + (c.unidad || '') + (c.stockFD ? ' (solo precio, el stock lo lleva Fielddata)' : '') + (p.absorber.length ? ' · completó ' + p.absorber.length + ' entrada(s) sin precio' : '') + ' [fac:' + c.qty + ']',
+        campo_id: f.campo_id || '' } });
+      ops.push({ op: 'importarFielddata', grupo: g, body: { items: [{ accion: 'marcar', estado: 'ya_cargado', huellas: [fvHuellaLinea_(f, p.j)], campo_id: f.campo_id || '', fecha: f.fecha, rubro: 'factura_vet',
+        entity: 'compras_insumos', registro_id: '$ref:' + idxCompra, detalle: 'Factura ' + prov + ' ' + nroFac + ' — ' + l.desc }],
+        equivalencias: [{ tipo: 'fac_prod', campo_id: '', texto: fvClaveDesc_(l.desc), destino_id: pid }] } });
+    }
+    info.hasta = ops.length;
+    lineas.push(info);
+  });
+  const refr = ['compras_insumos', 'fielddata_importados', 'fielddata_equivalencias', 'sueldos'];
+  if (Object.keys(nuevosRef).length) refr.push('catalog');
+  const lote = await apiLote_(ops, refr);
+  if (!lote) return null;
+  const R = lote.resultados || [];
+  let ok = 0, err = 0, nuevos = 0, honOk = 0;
+  lineas.forEach(info => {
+    const p = info.p, l = p.l, c = p.calc;
+    const res = R.slice(info.desde, info.hasta);
+    if (info.idxProd !== null && R[info.idxProd] && R[info.idxProd].ok) {
+      nuevos++;
+      st.log.push({ ok: true, txt: 'Producto nuevo: ' + l.nuevoNombre.trim() + ' (' + l.nuevaUnidad + ').' });
+    }
+    const falla = res.find(r => !r || (!r.ok && !r.omitido)) || res.find(r => !r || !r.ok);
+    if (falla || res.length !== info.hasta - info.desde) {
+      err++;
+      st.log.push({ ok: false, txt: l.desc + ' (' + info.prov + ' ' + info.nroFac + '): ' + ((falla && falla.error) || 'sin respuesta del servidor') });
+      return;
+    }
+    ok++;
+    if (p.tipo === 'hon') { honOk++; st.log.push({ ok: true, txt: 'Honorarios ' + (actNom[l.act] || '') + ' $ ' + fn(l.total, 2) + ': ' + l.desc + ' (' + info.prov + ' ' + info.nroFac + ').' }); }
+    else if (p.tipo === 'gasto') st.log.push({ ok: true, txt: 'Veterinaria Cría' + (l.iatf ? ' (IATF)' : '') + ' $ ' + fn(l.total, 2) + ': ' + l.desc + ' (' + info.prov + ' ' + info.nroFac + ').' });
+    else if (p.tipo === 'no') st.log.push({ ok: true, txt: 'Descartada (' + (l.clase === 'no' ? 'estructura' : 'sin importe') + '): ' + l.desc + ' (' + info.prov + ' ' + info.nroFac + ').' });
+    else st.log.push({ ok: true, txt: (info.nombreProd || l.desc) + ': ' + (c.stockFD ? 'precio $ ' + fn(info.precio, 2) + ' por ' + (c.unidad || 'unidad') : 'entran ' + fq(p.entra) + ' ' + (c.unidad || '') + ' a $ ' + fn(info.precio, 2)) + (p.absorber.length ? ' · completó ' + p.absorber.length + ' entrada(s) sin precio' : '') + ' (' + info.prov + ' ' + info.nroFac + ').' });
+  });
+  return { ok, err, nuevos, honOk };
 }
 
 function attachImportarFacturasEvents() {

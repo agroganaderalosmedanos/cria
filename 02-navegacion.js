@@ -278,9 +278,8 @@ async function goto(page) {
     }
   }
   if (page === 'cesiones_cria' || page === 'cesiones_recria') {
-    if (!S.cache.movimientos)     { try { await loadEntity('movimientos'); } catch(e){} }
-    if (!S.cache.egresos_recria)  { try { await loadEntity('egresos_recria'); } catch(e){} }
-    if (!S.cache.pesadas)         { try { await loadEntity('pesadas'); } catch(e){} }
+    // v339 -- en paralelo (antes de a una)
+    await Promise.all(['movimientos', 'egresos_recria', 'pesadas'].filter(e => !S.cache[e]).map(e => loadEntity(e).catch(() => {})));
     if (!S.resumenRecria)         { try { S.resumenRecria = await apiCall('resumenRecria'); } catch(e){} }
   }
   if (page === 'recria_dashboard' || page === 'recria_dashboard_costos') {
@@ -298,41 +297,30 @@ async function goto(page) {
     if (recLoads.length) await Promise.all(recLoads);
   }
   if (page === 'margenbruto') {
-    if (!S.cache.precios_internos)   { try { await loadEntity('precios_internos'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.campanas)           { try { await loadEntity('campanas'); } catch (err) { /* silencioso */ } }
-    if (!S.resumenRecria)            { try { S.resumenRecria = await apiCall('resumenRecria'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.ventas)             { try { await loadEntity('ventas'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.egresos_recria)     { try { await loadEntity('egresos_recria'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.consumos_insumos)   { try { await loadEntity('consumos_insumos'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.destetes)           { try { await loadEntity('destetes'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.movimientos)        { try { await loadEntity('movimientos'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.sueldos)            { try { await loadEntity('sueldos'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.mortandad)          { try { await loadEntity('mortandad'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.abortos)            { try { await loadEntity('abortos'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.tactos)             { try { await loadEntity('tactos'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.servicios)          { try { await loadEntity('servicios'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.pesadas)            { try { await loadEntity('pesadas'); } catch (err) { /* silencioso */ } }
-    // OJO — bug corregido acá: a esta pantalla le faltaban tres entidades que
-    // SÍ carga cada Dashboard individual (Cría en particular) antes de calcular
-    // sus totales — compras_hacienda (sin esto, "Compras de hacienda" da $0),
-    // productos (sin esto, egPrecioVigenteProducto_ no encuentra precio y
-    // "Alimentación" también da $0) y rodeo_productos. Si el usuario entraba
-    // directo a Margen Bruto sin haber visitado antes cada Dashboard individual
-    // en esa misma sesión (con esos caches ya tibios de esa visita), el cálculo
-    // "silencioso" que hace esta pantalla corría con datos incompletos —
-    // subestimando Egresos de las tres actividades por igual.
-    if (!S.cache.compras_hacienda)   { try { await loadEntity('compras_hacienda'); } catch (err) { /* silencioso */ } }
-    // v270 -- el Control (y el costo de insumos) usan las compras de insumos; el Control mira también Pariciones
-    if (!S.cache.compras_insumos)    { try { await loadEntity('compras_insumos'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.pariciones)         { try { await loadEntity('pariciones'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.fielddata_importados) { try { await loadEntity('fielddata_importados'); } catch (err) { S.cache.fielddata_importados = []; } } // v271 -- "Está bien así" del Control
-    if (!S.cache.productos)          { try { await loadEntity('productos'); } catch (err) { /* silencioso */ } }
-    if (!S.cache.rodeo_productos)    { try { await loadEntity('rodeo_productos'); } catch (err) { /* silencioso */ } }
-    if (!S.stock)                    { try { await loadStock(); } catch (err) { /* silencioso */ } }
-    if (!S.dashboard)                { try { await loadDashboard(); } catch (err) { /* silencioso */ } }
-    if (S.corralesTipoCambio === undefined) {
-      try { await loadCorralesStock(); } catch (err) { /* silencioso */ }
-    }
+    // v339 -- ANTES se pedían hasta 22 cosas a Apps Script UNA ATRÁS DE LA OTRA
+    // (1 a 3 segundos cada una): entrando apenas abierta la app eran 30-60
+    // segundos en "Cargando datos", y varias se pedían dos veces porque la
+    // precarga del inicio todavía las estaba trayendo. Ahora: primero se espera
+    // la precarga del inicio (si sigue en curso) y después se pide TODO lo que
+    // falte AL MISMO TIEMPO. Mismos datos que antes (lista completa de abajo,
+    // con el mismo motivo de cada una: ver historial v270/v271 y el bug de
+    // compras_hacienda/productos/rodeo_productos de esta misma pantalla).
+    // v340 -- lo que la precarga del inicio NO trae se pide YA, en paralelo con ella
+    // v341 -- con backend v35 la precarga ya las trae: no se piden dos veces
+    const mbPropias = S._sinLote ? ['tactos', 'servicios', 'compras_hacienda', 'productos'].filter(e => !S.cache[e]).map(e => loadEntity(e).catch(() => {})) : [];
+    if (S._sinLote && !S.cache.fielddata_importados) mbPropias.push(loadEntity('fielddata_importados').catch(() => { S.cache.fielddata_importados = []; }));
+    if (S._precarga) { try { await S._precarga; } catch (err) { /* sigue */ } }
+    await Promise.all(mbPropias);
+    const mbLoads = [];
+    ['precios_internos', 'campanas', 'ventas', 'egresos_recria', 'consumos_insumos', 'destetes', 'movimientos', 'sueldos',
+     'mortandad', 'abortos', 'tactos', 'servicios', 'pesadas', 'compras_hacienda', 'compras_insumos', 'pariciones',
+     'productos', 'rodeo_productos'].forEach(e => { if (!S.cache[e]) mbLoads.push(loadEntity(e).catch(() => {})); });
+    if (!S.cache.fielddata_importados) mbLoads.push(loadEntity('fielddata_importados').catch(() => { S.cache.fielddata_importados = []; })); // v271 -- "Está bien así" del Control
+    if (!S.resumenRecria) mbLoads.push(apiCall('resumenRecria').then(r => { S.resumenRecria = r; }).catch(() => {}));
+    if (!S.stock)         mbLoads.push(loadStock().catch(() => {}));
+    if (!S.dashboard)     mbLoads.push(loadDashboard().catch(() => {}));
+    if (S.corralesTipoCambio === undefined) mbLoads.push(loadCorralesStock().catch(() => {}));
+    if (mbLoads.length) await Promise.all(mbLoads);
     if (!S.margenBruto) {
       if (!S.margenBrutoPeriodo) S.margenBrutoPeriodo = periodoPreset_('anio');
       try { await calcularMargenBruto_(); } catch (err) { toast(err.message, 'err'); }

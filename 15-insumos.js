@@ -958,6 +958,7 @@ function attachInsumosEvents() {
     const fecha = document.getElementById('in-fecha').value;
     if (!fecha || !cantidad) { toast('Completá fecha y cantidad.', 'err'); return; }
     save.disabled = true;
+    let opGuardar = null;
     try {
       if (esCompra) {
         const producto = ((S.catalogs && S.catalogs.productos) || []).find(p => String(p.producto_id) === String(productoId));
@@ -971,8 +972,7 @@ function attachInsumosEvents() {
           observaciones: document.getElementById('in-obs').value.trim(),
           campo_id: esPorCampo ? campoCompraId : '',
         };
-        await apiCall('create', { body: { entity: 'compras_insumos', data } });
-        invalidateCache('compras_insumos');
+        opGuardar = { entity: 'compras_insumos', data };
       } else if (esTraslado) {
         const producto = ((S.catalogs && S.catalogs.productos) || []).find(p => String(p.producto_id) === String(productoId));
         if (!producto || !esPorCampo_(producto.por_campo)) {
@@ -988,8 +988,7 @@ function attachInsumosEvents() {
           campo_origen_id: campoOrigenId, campo_destino_id: campoDestinoId,
           observaciones: document.getElementById('in-obs').value.trim(),
         };
-        await apiCall('create', { body: { entity: 'traslados_insumos', data } });
-        invalidateCache('traslados_insumos');
+        opGuardar = { entity: 'traslados_insumos', data };
       } else if (esAjuste) {
         const producto = ((S.catalogs && S.catalogs.productos) || []).find(p => String(p.producto_id) === String(productoId));
         const esPorCampo = producto && esPorCampo_(producto.por_campo);
@@ -1002,8 +1001,7 @@ function attachInsumosEvents() {
           campo_id: esPorCampo ? campoAjusteId : '',
           observaciones: obsAjuste,
         };
-        await apiCall('create', { body: { entity: 'ajustes_insumos', data } });
-        invalidateCache('ajustes_insumos');
+        opGuardar = { entity: 'ajustes_insumos', data };
       } else {
         const rodeoId = document.getElementById('in-rodeo').value;
         if (!rodeoId) { toast('Seleccioná el rodeo que consume.', 'err'); save.disabled = false; return; }
@@ -1031,16 +1029,28 @@ function attachInsumosEvents() {
           campana_id: campanaIdSelC,
           campana: campanaObjSelC ? campanaObjSelC.nombre : '',
         };
-        await apiCall('create', { body: { entity: 'consumos_insumos', data } });
-        invalidateCache('consumos_insumos');
-        S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null;
+        opGuardar = { entity: 'consumos_insumos', data };
       }
-      S.stockProductos = null;
-      await loadStockProductos();
+      // v338 -- UN solo viaje: graba y trae el stock de insumos y la lista
+      // actualizada (antes eran 3 viajes seguidos). Si el backend es anterior
+      // a v35, apiLote_ devuelve null y se sigue por el camino de siempre.
+      const entidadGuardada = opGuardar.entity;
+      const lote = await apiLote_([{ op: 'create', entity: entidadGuardada, data: opGuardar.data }], [entidadGuardada, 'stockProductos']);
+      if (lote) {
+        const res0 = lote.resultados && lote.resultados[0];
+        if (!res0 || !res0.ok) throw new Error((res0 && res0.error) || 'No se pudo grabar.');
+      } else {
+        await apiCall('create', { body: { entity: entidadGuardada, data: opGuardar.data } });
+        invalidateCache(entidadGuardada);
+      }
+      if (entidadGuardada === 'consumos_insumos') { S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; }
+      if (!lote) {
+        S.stockProductos = null;
+        await loadStockProductos();
+      }
       const nombreTipo = esCompra ? 'Compra' : esTraslado ? 'Traslado' : esAjuste ? 'Ajuste' : 'Consumo';
       toast(nombreTipo + ' registrado', 'ok');
-      const entidadGuardada = esCompra ? 'compras_insumos' : esTraslado ? 'traslados_insumos' : esAjuste ? 'ajustes_insumos' : 'consumos_insumos';
-      await loadEntity(entidadGuardada, true);
+      if (!lote) await loadEntity(entidadGuardada, true);
       render();
     } catch (err) { toast(err.message, 'err'); } finally { save.disabled = false; }
   };

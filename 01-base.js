@@ -2,7 +2,7 @@
 // Directorio para poder identificar, al comparar dos informes viejos, con qué
 // versión del sistema se generó cada uno (la lógica de cálculo puede cambiar
 // entre versiones aunque los datos de Sheets sean los mismos).
-const APP_VERSION = 'index_consolidado_4_6_155_337';
+const APP_VERSION = 'index_consolidado_4_6_155_341';
 
 window.S = {
   apiUrl: localStorage.getItem('cria_api_url') || 'https://script.google.com/macros/s/AKfycbz-ahGdifI9FykD0r6hz47fjPZ6H5TwKWMOsCfW5f_M41oXneTffMk7CKz0svOgezSD_w/exec',
@@ -31,6 +31,8 @@ function apiConfigured() { return !!(S.apiUrl && S.apiToken); }
 
 async function apiCall(action, opts = {}) {
   if (!apiConfigured()) throw new Error('API no configurada');
+  const t0Api_ = Date.now(); // v338 -- medición de tiempos (ver tiemposApp())
+  const etiquetaApi_ = action + (opts.params && opts.params.entity ? ' ' + opts.params.entity : '') + (opts.body && opts.body.entity ? ' ' + opts.body.entity : '') + (opts.body && opts.body.ops ? ' ' + opts.body.ops.length + ' op' : '');
   S.syncStatus = 'busy';
   renderSyncDot();
   try {
@@ -59,12 +61,81 @@ async function apiCall(action, opts = {}) {
     } catch (e) {}
     S.syncStatus = 'ok';
     renderSyncDot();
+    registrarTiempo_(etiquetaApi_, t0Api_, true);
     return json.data;
   } catch (err) {
     S.syncStatus = 'bad';
     renderSyncDot();
+    registrarTiempo_(etiquetaApi_, t0Api_, false);
     throw err;
   }
+}
+
+// v338 -- MEDICIÓN DE TIEMPOS. Cada viaje a Apps Script queda anotado (qué se
+// pidió y cuántos segundos tardó). En la consola: tiemposApp() muestra los
+// últimos 60. No cambia nada del funcionamiento.
+function registrarTiempo_(etiqueta, t0, ok) {
+  try {
+    if (!S._tiempos) S._tiempos = [];
+    S._tiempos.push({ hora: new Date().toTimeString().slice(0, 8), pedido: etiqueta, segundos: Math.round((Date.now() - t0) / 100) / 10, ok: ok });
+    if (S._tiempos.length > 300) S._tiempos.splice(0, S._tiempos.length - 300);
+  } catch (e) {}
+}
+window.tiemposApp = function () { console.table((S._tiempos || []).slice(-60)); return 'Viajes anotados: ' + (S._tiempos || []).length; };
+
+// v338 -- LOTE (backend v35). Antes, guardar algo eran varios viajes SEGUIDOS a
+// Apps Script (grabar, y después volver a pedir la lista, el stock, etc.), y
+// cada viaje cuesta 1 a 3 segundos fijos. Con "lote" se graba y se reciben los
+// datos frescos en UN solo viaje. ops = [{ op:'create'|'update'|'delete'|
+// 'importarFielddata', entity, id, data, body, grupo }]; refrescar = lo que hay
+// que traer de nuevo ('consumos_insumos', 'stockProductos', 'stock',
+// 'dashboard', 'catalog', ...).
+// Si el backend todavía no tiene "lote" (anterior a v35) devuelve null y quien
+// llama sigue por el camino de siempre. Un error de red NO cae al camino viejo
+// (no se sabe si se grabó: se avisa, igual que antes).
+async function apiLote_(ops, refrescar) {
+  if (S._sinLote) return null;
+  let r;
+  try {
+    r = await apiCall('lote', { body: { ops: ops, refrescar: refrescar || [] } });
+  } catch (e) {
+    if (/Acci[oó]n desconocida: lote/.test(String(e && e.message || ''))) { S._sinLote = true; S.syncStatus = 'ok'; renderSyncDot(); return null; }
+    throw e;
+  }
+  // Mismo aviso que apiCall cuando se toca un dato de una campaña cerrada
+  try {
+    const avisadas = {};
+    ops.forEach(op => {
+      if ((op.op !== 'create' && op.op !== 'update') || !op.data || op.entity === 'cierres_campana') return;
+      const d = op.data;
+      const cc = campanaCerradaDeFecha_(d.fecha || d.fecha_salida || '', d.campana_id || '');
+      if (cc && !avisadas[cc.nombre]) { avisadas[cc.nombre] = true; setTimeout(() => toast('⚠ Ese dato es de la campaña ' + cc.nombre + ', que está CERRADA: no cambia su cierre. Si es una corrección, reabrila en Campañas y volvé a cerrarla.', 'err'), 1200); }
+    });
+  } catch (e) {}
+  await aplicarRefrescos_((r && r.datos) || {}, refrescar || []);
+  return r;
+}
+// Pone en memoria lo que devolvió el lote. Si algo no vino (error al leerlo),
+// se pide por el camino de siempre.
+async function aplicarRefrescos_(datos, pedidos) {
+  const faltan = [];
+  pedidos.forEach(k => {
+    const v = datos[k];
+    if (v === undefined || (v && !Array.isArray(v) && v.__error)) { faltan.push(k); return; }
+    if (k === 'stockProductos') S.stockProductos = v;
+    else if (k === 'stock') S.stock = v;
+    else if (k === 'dashboard') S.dashboard = v;
+    else if (k === 'catalog') aplicarCatalogos_(v);
+    else { invalidateCache(k); S.cache[k] = v; }
+  });
+  if (!faltan.length) return;
+  await Promise.all(faltan.map(k => (
+    k === 'stockProductos' ? loadStockProductos() :
+    k === 'stock' ? loadStock() :
+    k === 'dashboard' ? loadDashboard() :
+    k === 'catalog' ? loadCatalogs() :
+    (invalidateCache(k), loadEntity(k, true))
+  ).catch(e => console.warn('Refresco ' + k + ':', e))));
 }
 
 function renderSyncDot() {
@@ -1155,7 +1226,23 @@ function rodeosConStockTodosCampos_() {
 }
 
 async function loadCatalogs() {
-  S.catalogs = await apiCall('catalog');
+  const cat = await apiCall('catalog');
+  aplicarCatalogos_(cat);
+  // v340 -- copia en esta compu para abrir la app al instante la próxima vez
+  try { localStorage.setItem(CAT_LOCAL_KEY_, JSON.stringify({ guardado: Date.now(), data: cat })); } catch (e) { /* sin lugar: no pasa nada */ }
+}
+// v340 -- CATÁLOGOS GUARDADOS EN LA COMPU. Abrir la app esperaba ~6 segundos el
+// pedido 'catalog' (rodeos, campos, productos, cotizaciones...) antes de mostrar
+// nada. Ahora, si hay una copia guardada de la vez anterior, la app abre YA con
+// esa copia y pide la fresca de fondo; cuando llega, si algo cambió, se
+// recalculan los tableros. El Margen Bruto espera siempre la fresca.
+const CAT_LOCAL_KEY_ = 'lm_catalogos_v1';
+function catalogosGuardados_() {
+  try { const c = JSON.parse(localStorage.getItem(CAT_LOCAL_KEY_) || 'null'); return c && c.data ? c.data : null; } catch (e) { return null; }
+}
+// v338 -- separado de loadCatalogs para poder usarlo con lo que devuelve un lote
+function aplicarCatalogos_(cat) {
+  S.catalogs = cat;
   // Se ordenan acá, una sola vez — así todos los combos de la app (Rodeo,
   // Campo, Comprador, Producto) salen alfabéticos en TODAS las pantallas,
   // sin tener que tocar cada selector por separado. localeCompare con 'es'
@@ -1253,6 +1340,44 @@ async function rellenarCotizacionesFaltantes_() {
   finally { S._tcRellenando = false; }
 }
 
+// v341 -- PRECARGA EN 4 PAQUETES CHICOS EN PARALELO. Antes era un solo pedido
+// 'initBundle' (15 hojas + resumen de Recría, una atrás de la otra dentro de
+// Apps Script) que tardaba ~8,5 segundos, y el Margen Bruto lo tenía que
+// esperar. Con el backend v35 se piden las mismas hojas repartidas en 4 "lotes"
+// de solo lectura (ops vacío) + el resumen de Recría aparte, todos a la vez.
+// Se suman tactos, servicios, compras_hacienda, productos y
+// fielddata_importados, que pide el Margen Bruto, para que esté listo al
+// entrar. Sin v35, se usa initBundle como siempre.
+const PRECARGA_GRUPOS_ = [
+  ['movimientos'],
+  ['ventas', 'pesadas', 'sueldos', 'mortandad'],
+  ['abortos', 'destetes', 'pariciones', 'egresos_recria', 'precios_internos', 'campanas', 'rodeo_productos', 'config_corral', 'engorde_lotes', 'cierres_campana'],
+  ['tactos', 'servicios', 'compras_hacienda', 'productos', 'fielddata_importados'],
+];
+async function precargaBundle_() {
+  if (!S._sinLote) {
+    try {
+      const res = await Promise.all([
+        ...PRECARGA_GRUPOS_.map(g => apiCall('lote', { body: { ops: [], refrescar: g } })),
+        apiCall('resumenRecria').then(r => { S.resumenRecria = r; }).catch(() => {}),
+      ]);
+      PRECARGA_GRUPOS_.forEach((g, i) => {
+        const datos = (res[i] && res[i].datos) || {};
+        g.forEach(k => { const v = datos[k]; S.cache[k] = (Array.isArray(v) ? v : []); });
+      });
+      return;
+    } catch (e) {
+      if (!/Acci[oó]n desconocida: lote/.test(String(e && e.message || ''))) throw e;
+      S._sinLote = true; S.syncStatus = 'ok'; renderSyncDot();
+    }
+  }
+  const bundle = await apiCall('initBundle');
+  Object.keys(bundle).forEach(k => {
+    if (k === 'resumenRecria') { S.resumenRecria = bundle[k]; }
+    else { S.cache[k] = bundle[k]; }
+  });
+}
+
 async function init() {
   if (!apiConfigured()) { S.page = 'setup'; render(); return; }
   S._loading = true; S._loadingMsg = 'Conectando con la planilla…';
@@ -1260,13 +1385,26 @@ async function init() {
   try {
     S._loadingMsg = 'Cargando catálogos…';
     render();
-    await loadCatalogs();
+    let catFresco = null; // v340
+    const catLocal = catalogosGuardados_();
+    if (catLocal) {
+      aplicarCatalogos_(catLocal);
+      const antes = JSON.stringify(catLocal);
+      catFresco = loadCatalogs().then(() => {
+        let cambio = true;
+        try { cambio = JSON.stringify(JSON.parse(localStorage.getItem(CAT_LOCAL_KEY_)).data) !== antes; } catch (e) {}
+        if (cambio) { S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; S.indicesData = null; render(); }
+        autofetchCotizacion_(); // después de la fresca: así no duplica la cotización del día
+      }).catch(err => { toast('No se pudieron actualizar los catálogos: ' + err.message + ' (se usan los guardados)', 'err'); });
+    } else {
+      await loadCatalogs();
+    }
     S._loading = false;
     if (!S.page || S.page === 'setup') S.page = 'home';
     render(); // app navegable de inmediato
-    autofetchCotizacion_();
+    if (!catLocal) autofetchCotizacion_();
     // Precargar datos en paralelo sin bloquear la UI
-    Promise.all([
+    const precargaInicio_ = Promise.all([
       loadDashboard().catch(()=>{}),
       loadStock().catch(()=>{}),
       // compras_insumos y consumos_insumos van SUELTAS, fuera del paquete grande de
@@ -1288,15 +1426,11 @@ async function init() {
       // las ejecuciones de Apps Script: varias llegaban con menos de 1 segundo
       // de diferencia entre sí). Ahora se traen las 14 restantes juntas, en una
       // sola llamada — sin incluir compras_insumos/consumos_insumos (ver arriba).
-      apiCall('initBundle').then(bundle => {
-        Object.keys(bundle).forEach(k => {
-          if (k === 'resumenRecria') { S.resumenRecria = bundle[k]; }
-          else { S.cache[k] = bundle[k]; }
-        });
-        return migrarConfigCorralLegacy_();
-      }).catch(()=>{}),
+      precargaBundle_().then(() => migrarConfigCorralLegacy_()).catch(()=>{}), // v341
       loadCorralesStock().catch(()=>{}),
+      catFresco, // v340 -- la precarga termina recién con los catálogos frescos
     ]).then(()=>{ render(); });
+    S._precarga = precargaInicio_; // v339 -- para que una pantalla pueda esperarla en vez de pedir lo mismo de nuevo
   } catch (err) {
     S._loading = false;
     toast('Error al conectar: ' + err.message, 'err');
