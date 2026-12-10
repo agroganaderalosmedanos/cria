@@ -339,7 +339,8 @@ function buildStockInsumosAFecha_(fecha, categoria) {
   if (difieren) h += `<div style="font-size:12px;color:var(--red);margin-bottom:8px">⚠ ${difieren} producto(s) no coinciden con el stock actual del sistema (posible movimiento con fecha futura). Revisalos en el historial.</div>`;
   h += `<div class="tw"><table class="dt"><thead><tr><th>Producto</th><th>Categoría</th><th class="tr">Total</th>${campos.map(c => `<th class="tr">${c.nombre}</th>`).join('')}<th>Unidad</th><th></th></tr></thead><tbody>`;
   filas.forEach(f => {
-    h += `<tr${f.dif ? ' style="background:var(--red-bg,#fdecea)"' : ''}><td><strong>${f.p.nombre}</strong>${f.pc ? ' <span class="pill pill-gold" style="font-size:10px">por campo</span>' : ''}</td>
+    const pend352 = insPendientes352_(f.p.producto_id).reduce((a, c) => a + (Number(c.cantidad) || 0), 0);
+    h += `<tr${f.dif ? ' style="background:var(--red-bg,#fdecea)"' : ''}><td><strong>${f.p.nombre}</strong>${f.pc ? ' <span class="pill pill-gold" style="font-size:10px">por campo</span>' : ''}${pend352 > 0 ? ` <span class="pill pill-gold" style="font-size:11px;font-weight:700" title="Ingresos sin precio: se completan con la factura">⏳ Pendiente de factura: ${fn(pend352, pend352 % 1 ? 2 : 0)} ${f.p.unidad || ''}</span>` : ''}</td>
       <td style="font-size:12px;color:var(--text2)">${f.p.categoria || '—'}</td>
       <td class="tr"><strong>${fn(f.total)}</strong></td>
       ${campos.map(c => `<td class="tr">${f.pc ? n(f.porCampo[String(c.campo_id)] || 0) : '<span style="color:var(--text3)">común</span>'}</td>`).join('')}
@@ -923,14 +924,84 @@ function attachInsumosEvents() {
       // actualizada (antes eran 3 viajes seguidos). Si el backend es anterior
       // a v35, apiLote_ devuelve null y se sigue por el camino de siempre.
       const entidadGuardada = opGuardar.entity;
-      const lote = await apiLote_([{ op: 'create', entity: entidadGuardada, data: opGuardar.data }], [entidadGuardada, 'stockProductos']);
-      if (lote) {
-        const res0 = lote.resultados && lote.resultados[0];
-        if (!res0 || !res0.ok) throw new Error((res0 && res0.error) || 'No se pudo grabar.');
-      } else {
-        await apiCall('create', { body: { entity: entidadGuardada, data: opGuardar.data } });
-        invalidateCache(entidadGuardada);
+      // v352 -- PENDIENTES DE FACTURA (Crist, 09/12/2026): el producto llega, se usa
+      // y la factura viene después (fin de mes, a 30 días). Consumo mayor al stock →
+      // se ofrece grabar el faltante como compra SIN precio ("Pendiente de factura")
+      // con la fecha del consumo. La factura (importada o cargada a mano) le pone el
+      // precio sin cambiar la fecha: el consumo pasa a valer el precio de la factura.
+      // Compra a mano con precio → si el producto tiene pendientes, se completan
+      // primero y al stock entra solo la diferencia (no duplica).
+      const opsPrev = [], opsPost = [];
+      let pendienteCreado = false, absorbidos = 0, cantAbs = 0;
+      const prodG = ((S.catalogs && S.catalogs.productos) || []).find(p => String(p.producto_id) === String(productoId));
+      const uG = (prodG && prodG.unidad) || '';
+      if (entidadGuardada === 'consumos_insumos') {
+        const sp = (S.stockProductos || []).find(x => String(x.producto_id) === String(productoId));
+        const pc = prodG && esPorCampo_(prodG.por_campo);
+        const disp = sp ? (pc ? Number((sp.stock_por_campo || {})[opGuardar.data.campo_id]) || 0 : Number(sp.stock) || 0) : 0;
+        if (cantidad > disp + 1e-9) {
+          const falta = Math.round((cantidad - Math.max(0, disp)) * 10000) / 10000;
+          if (!confirm('Stock disponible de ' + (prodG ? prodG.nombre : 'este producto') + (pc ? ' en ' + campoNombre(opGuardar.data.campo_id) : '') + ': ' + fn(disp, disp % 1 ? 2 : 0) + ' ' + uG + '.\n\nFaltan ' + fn(falta, falta % 1 ? 2 : 0) + ' ' + uG + '. ¿Grabar igual el consumo y dejar esos ' + fn(falta, falta % 1 ? 2 : 0) + ' ' + uG + ' como PENDIENTE DE FACTURA?\n\n(Se graba un ingreso sin precio con la fecha del consumo; cuando cargues o importes la factura toma su precio. No se duplica.)')) { save.disabled = false; return; }
+          opsPrev.push({ op: 'create', entity: 'compras_insumos', data: { fecha, producto_id: productoId, cantidad: falta, precio_unitario: '', proveedor: '', observaciones: 'Pendiente de factura — FALTA PRECIO (completar con la factura)', campo_id: pc ? opGuardar.data.campo_id : '' } });
+          pendienteCreado = true;
+        }
       }
+      if (entidadGuardada === 'compras_insumos' && Number(opGuardar.data.precio_unitario) > 0) {
+        const pend = insPendientes352_(productoId, opGuardar.data.campo_id);
+        const totP = pend.reduce((a, c) => a + (Number(c.cantidad) || 0), 0);
+        if (pend.length && confirm((prodG ? prodG.nombre : 'Este producto') + ' tiene ' + fn(totP, totP % 1 ? 2 : 0) + ' ' + uG + ' PENDIENTES DE FACTURA (' + pend.map(c => fd(c.fecha) + ': ' + fn(c.cantidad)).join(', ') + ').\n\n¿Esta compra es su factura? Les pongo el precio ($ ' + fn(opGuardar.data.precio_unitario, 2) + ') sin cambiarles la fecha y al stock entra solo la diferencia.\n\nAceptar = sí, completar los pendientes. Cancelar = no, es otra compra.')) {
+          let resta = cantidad;
+          const fac = opGuardar.data.nro_factura || ((opGuardar.data.observaciones || '').match(/^Factura (\S+)/) || [])[1] || '';
+          const nota = ' · Precio de la factura' + (opGuardar.data.proveedor ? ' ' + opGuardar.data.proveedor : '') + (fac ? ' ' + fac : '') + ' (' + fd(fecha) + ')';
+          for (const c of pend) {
+            if (resta <= 1e-9) break;
+            const q = Number(c.cantidad) || 0;
+            const obsBase = String(c.observaciones || '').replace(/\s*—?\s*FALTA PRECIO \(completar con la factura\)/i, '');
+            const datosPrecio = { precio_unitario: opGuardar.data.precio_unitario, proveedor: opGuardar.data.proveedor || c.proveedor || '' };
+            if (opGuardar.data.nro_factura) datosPrecio.nro_factura = opGuardar.data.nro_factura;
+            if (q <= resta + 1e-9) {
+              opsPrev.push({ op: 'update', entity: 'compras_insumos', id: c.compra_id, data: Object.assign({}, datosPrecio, { observaciones: (obsBase + nota).trim() }) });
+              resta -= q; cantAbs += q;
+            } else {
+              // la factura cubre parte del pendiente: esa parte toma el precio, el resto sigue pendiente
+              opsPrev.push({ op: 'update', entity: 'compras_insumos', id: c.compra_id, data: Object.assign({}, datosPrecio, { cantidad: Math.round(resta * 10000) / 10000, observaciones: (obsBase + nota).trim() }) });
+              opsPrev.push({ op: 'create', entity: 'compras_insumos', data: { fecha: c.fecha, producto_id: c.producto_id, cantidad: Math.round((q - resta) * 10000) / 10000, precio_unitario: '', proveedor: '', observaciones: 'Pendiente de factura (resto) — FALTA PRECIO (completar con la factura)', campo_id: c.campo_id || '' } });
+              cantAbs += resta; resta = 0;
+            }
+            absorbidos++;
+          }
+          opGuardar.data.cantidad = Math.round(resta * 10000) / 10000;
+        }
+      }
+      // Lo que queda de la compra (si la factura solo completó pendientes, no se graba compra vacía)
+      const grabarPrincipal = !(entidadGuardada === 'compras_insumos' && absorbidos && !(Number(opGuardar.data.cantidad) > 0));
+      const opsTodas = [...opsPrev, ...(grabarPrincipal ? [{ op: 'create', entity: entidadGuardada, data: opGuardar.data }] : []), ...opsPost];
+      const refrL = [entidadGuardada, 'stockProductos']; if (opsPrev.length && entidadGuardada !== 'compras_insumos') refrL.push('compras_insumos');
+      const lote = await apiLote_(opsTodas, refrL);
+      if (lote) {
+        const res = lote.resultados || [];
+        const malo = res.findIndex(x => !x || !x.ok);
+        if (malo >= 0) {
+          // consumo rechazado después de crear el pendiente: se borra el pendiente para no dejarlo suelto
+          if (pendienteCreado && res[0] && res[0].ok && res[0].data && res[0].data.id != null) { try { await apiCall('delete', { body: { entity: 'compras_insumos', id: res[0].data.id } }); invalidateCache('compras_insumos'); await loadEntity('compras_insumos', true); } catch (e) {} }
+          throw new Error((res[malo] && res[malo].error) || 'No se pudo grabar.');
+        }
+      } else {
+        let idPend = null;
+        for (const op of opsTodas) {
+          try {
+            if (op.op === 'create') { const rr = await apiCall('create', { body: { entity: op.entity, data: op.data } }); if (pendienteCreado && idPend === null && op.entity === 'compras_insumos') idPend = rr && rr.id; }
+            else await apiCall('update', { body: { entity: op.entity, id: op.id, data: op.data } });
+          } catch (e) {
+            if (idPend != null) { try { await apiCall('delete', { body: { entity: 'compras_insumos', id: idPend } }); } catch (e2) {} }
+            throw e;
+          }
+        }
+        invalidateCache(entidadGuardada); invalidateCache('compras_insumos');
+        await loadEntity('compras_insumos', true);
+      }
+      if (pendienteCreado) setTimeout(() => toast('Quedó pendiente de factura: cuando cargues o importes la factura toma su precio.', 'ok'), 1200);
+      if (absorbidos) setTimeout(() => toast('La factura completó ' + absorbidos + ' pendiente(s) (' + fn(cantAbs) + ' ' + uG + ')' + (grabarPrincipal ? '; entraron ' + fn(opGuardar.data.cantidad) + ' ' + uG + ' más al stock.' : '; no entró stock nuevo.'), 'ok'), 1200);
       if (entidadGuardada === 'consumos_insumos') { S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; }
       if (!lote) {
         S.stockProductos = null;
@@ -1277,8 +1348,8 @@ function insKardex351_(productoId, donde) {
   const movs = [];
   compras.filter(c => enRango(c.fecha) && !esPrecio(c)).forEach(c => {
     const fac = insFactura351_(c), pu = Number(c.precio_unitario) || 0;
-    movs.push({ fecha: c.fecha, tipo: 'Compra', cls: 'pill-green', ent: Number(c.cantidad) || 0, sal: 0,
-      det: [fac ? 'Fac. ' + fac : '', c.proveedor || '', porCampo && c.campo_id ? campoNombre(c.campo_id) : '', !(pu > 0) ? '⚠ FALTA PRECIO' : ''].filter(Boolean).join(' · ') || '—',
+    movs.push({ fecha: c.fecha, tipo: pu > 0 ? 'Compra' : 'Pendiente de factura', cls: pu > 0 ? 'pill-green' : 'pill-gold', ent: Number(c.cantidad) || 0, sal: 0,
+      det: [fac ? 'Fac. ' + fac : '', c.proveedor || '', porCampo && c.campo_id ? campoNombre(c.campo_id) : '', !(pu > 0) ? 'sin precio: lo completa la factura' : ''].filter(Boolean).join(' · ') || '—',
       pesos: pu > 0 ? pu * (Number(c.cantidad) || 0) : 0, entity: 'compras_insumos', idCol: 'compra_id', id: c.compra_id });
   });
   // Costo por actividad: TODOS los consumos de la campaña (aunque la fecha caiga
@@ -1311,7 +1382,7 @@ function insKardex351_(productoId, donde) {
     const q = Number(a.cantidad) || 0;
     movs.push({ fecha: a.fecha, tipo: 'Ajuste', cls: q >= 0 ? 'pill-green' : 'pill-clay', ent: q > 0 ? q : 0, sal: q < 0 ? -q : 0, det: a.observaciones || '—', pesos: 0, entity: 'ajustes_insumos', idCol: 'ajuste_id', id: a.ajuste_id });
   });
-  const orden = { Compra: 0, Ajuste: 1, Traslado: 2, Consumo: 3 };
+  const orden = { Compra: 0, 'Pendiente de factura': 0, Ajuste: 1, Traslado: 2, Consumo: 3 };
   movs.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || orden[a.tipo] - orden[b.tipo]);
   let saldo = saldoIni, entT = 0, salT = 0, costoCons = 0;
   movs.forEach(m => { saldo += m.ent - m.sal; m.saldo = saldo; entT += m.ent; salT += m.sal; if (m.tipo === 'Consumo') costoCons += m.pesos; });
@@ -1357,4 +1428,15 @@ function insKardex351_(productoId, donde) {
   });
   h += `</tbody></table></div><div style="font-size:11.5px;color:var(--text3);margin-top:6px">Lo más nuevo arriba. El saldo de cada fila es el stock después de ese movimiento.</div>`;
   return h;
+}
+
+// v352 -- Pendientes de factura de un producto: compras con cantidad y SIN precio
+// (las graba Cargar cuando el consumo supera el stock, y el importador de
+// Fielddata con "⚠ Falta precio"). Las más viejas primero.
+function insPendientes352_(productoId, campoId) {
+  const p = ((S.catalogs && S.catalogs.productos) || []).find(x => String(x.producto_id) === String(productoId));
+  const pc = p && esPorCampo_(p.por_campo);
+  return (S.cache.compras_insumos || []).filter(c => String(c.producto_id) === String(productoId) && Number(c.cantidad) > 0 && !(Number(c.precio_unitario) > 0)
+    && (!pc || !campoId || String(c.campo_id) === String(campoId)))
+    .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || (Number(a.compra_id) || 0) - (Number(b.compra_id) || 0));
 }
