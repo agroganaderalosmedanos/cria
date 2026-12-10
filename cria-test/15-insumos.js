@@ -33,8 +33,8 @@ function buildInsumos() {
       <div class="fg"><label>Fecha</label><input type="date" id="in-fecha" value="${today()}" onchange="const c=document.getElementById('in-campana-id'); if(c) c.innerHTML = svCampanaOptionsHtml_(this.value)"></div>
     </div>
     <div class="fgrid">
-      <div class="fg" style="min-width:240px"><label>Producto <a href="javascript:void(0)" onclick="toggleNuevoProducto()" style="font-size:11px;margin-left:8px;font-weight:600">+ nuevo producto</a></label>
-        <select id="in-producto" onchange="actualizarCampoCompraInsumo_()">${productoOptionsHtml(productos.filter(p => p.activo === true || String(p.activo).toUpperCase() === 'TRUE'))}</select>
+      <div class="fg" style="min-width:240px"><label>Producto <a href="javascript:void(0)" onclick="toggleNuevoProducto()" style="font-size:11px;margin-left:8px;font-weight:600">+ Nuevo producto</a></label>
+        <select id="in-producto" onchange="actualizarCampoCompraInsumo_(); S._insKProd=this.value; insKardexRender351_()">${productoOptionsHtml(productos.filter(p => p.activo === true || String(p.activo).toUpperCase() === 'TRUE'))}</select>
       </div>
       <div class="fg"><label id="in-cantidad-label">Cantidad</label><input type="number" id="in-cantidad" placeholder="Ej: 500" min="0.01" step="0.01" oninput="inActualizarTotalCompra_()"></div>
       <div class="fg" id="in-costo-wrap">
@@ -43,6 +43,7 @@ function buildInsumos() {
         <div id="in-costo-total-preview" style="font-size:12px;color:var(--green-text);margin-top:3px;font-weight:600"></div>
       </div>
       <div class="fg" id="in-proveedor-wrap"><label>Proveedor <span class="opt">(opcional)</span></label><input type="text" id="in-proveedor" placeholder="Nombre del proveedor"></div>
+      <div class="fg" id="in-factura-wrap"><label>N° de factura <span class="opt">(opcional)</span></label><input type="text" id="in-nro-factura" placeholder="Ej: 0005-00000782"></div>
       <div class="fg" id="in-compra-campo-wrap" style="display:none"><label>Campo <span class="opt">(este producto se guarda por separado en cada campo)</span></label>
         <select id="in-compra-campo">${campos.map(c => `<option value="${c.campo_id}">${c.nombre}</option>`).join('')}</select>
       </div>
@@ -81,45 +82,25 @@ function buildInsumos() {
         <input type="checkbox" id="np-por-campo" style="width:auto">
         Se guarda por separado en cada campo (ej: rollos, silo) — si no, queda en un solo pozo de stock común
       </label>
-      <button class="btn btn-secondary" id="np-save" style="margin-top:10px">Crear producto</button>
+      <button class="btn btn-secondary" id="np-save" style="margin-top:10px">Crear y usar</button>
     </div>
     <button class="btn btn-primary" id="in-save" style="margin-top:6px">Registrar</button>
   </div>`;
 
-  h += `<div class="section-label">Stock actual de insumos</div>`;
-  if (!stockProductos.length) {
-    h += '<div class="empty-state"><span class="ico">◌</span><div class="msg">Todavía no cargaste ningún producto. Usá "+ nuevo producto" arriba.</div></div>';
-  } else {
-    const colorPorCategoria = cat => cat === 'Veterinaria' ? ['var(--blue-bg)', 'var(--blue-text)']
-      : cat === 'Reproducción' ? ['var(--gold-bg)', 'var(--gold-text)']
-      : ['var(--green-bg)', 'var(--green-text)'];
-
-    const globales = stockProductos.filter(p => !esPorCampo_(p.por_campo));
-    const porCampo = stockProductos.filter(p => esPorCampo_(p.por_campo));
-
-    if (globales.length) {
-      h += '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:' + (porCampo.length ? '10px' : '16px') + '">' + globales.map(p => {
-        const [bg, text] = colorPorCategoria(p.categoria);
-        return `<div style="background:${bg};color:${text};border-radius:9px;padding:8px 15px;font-size:14px;font-weight:700;white-space:nowrap">${p.nombre}: ${fn(p.stock)} ${p.unidad || ''}</div>`;
-      }).join('') + '</div>';
-    }
-    if (porCampo.length) {
-      h += '<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px">' + porCampo.map(p => {
-        const [bg, text] = colorPorCategoria(p.categoria);
-        const camposConStock = campos.length ? campos : Object.keys(p.stock_por_campo || {}).map(cid => ({ campo_id: cid, nombre: campoNombre(cid) }));
-        const subchips = camposConStock.map(c => {
-          const cant = (p.stock_por_campo && p.stock_por_campo[c.campo_id]) || 0;
-          return `<span style="background:var(--bg2);border-radius:7px;padding:4px 10px;font-size:12.5px;font-weight:600">${c.nombre}: ${fn(cant)} ${p.unidad || ''}</span>`;
-        }).join('');
-        return `<div style="background:${bg};border-radius:9px;padding:8px 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span style="color:${text};font-size:14px;font-weight:700;white-space:nowrap">${p.nombre}</span>
-          <span class="pill pill-gold" style="font-size:10.5px">por campo</span>
-          ${subchips}
-        </div>`;
-      }).join('') + '</div>';
-    }
+  // v351 -- Insumos en 2 pestañas (Crist, 09/12/2026): Cargar (formulario +
+  // movimientos del producto elegido, nunca todos juntos) y Stock (stock de cada
+  // insumo + su planilla de entradas y salidas). Productos pasó a Configuración;
+  // los precios por mes siguen en "Insumos — Precios del mes".
+  const tab351 = S._insTab || 'cargar';
+  const tabs351 = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+    ${[['cargar', '✏️ Cargar'], ['stock', '📦 Stock']].map(([k, l]) => `<button class="btn ${tab351 === k ? 'btn-primary' : 'btn-secondary'}" onclick="S._insTab='${k}';render()">${l}</button>`).join('')}
+    <span style="margin-left:auto;font-size:12px;color:var(--text3);align-self:center">Productos: Configuración › ABM · Precios por mes: <a href="javascript:void(0)" onclick="goto('insumos_precios')">Insumos — Precios del mes</a></span>
+  </div>`;
+  if (tab351 === 'cargar') {
+    h = tabs351 + h + `<div class="panel"><div id="ins-kardex">${insKardex351_(insKardexProd351_(), 'cargar')}</div></div>`;
+    return h;
   }
-
+  h = tabs351;
   // v301 -- Aviso "sin precio": SOLO los productos cuyos consumos se valorizan
   // en $ 0 (ninguna compra con precio). Ya no lista cada compra en 0 de un
   // producto que tiene precio por otra factura, ni las cosechas de maíz
@@ -143,123 +124,18 @@ function buildInsumos() {
         <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7">${pids.sort((x, y) => String((pm[x] || {}).nombre || '').localeCompare(String((pm[y] || {}).nombre || ''), 'es')).map(pid => { const u = usados[pid], pr = pm[pid] || {}; return `<li><strong>${pr.nombre || 'Producto ' + pid}</strong> — ${fn(u.n)} consumo${u.n === 1 ? '' : 's'}, ${fn(u.cant, u.cant % 1 ? 2 : 0)} ${pr.unidad || ''} usados (${fd(u.primero)}${u.ultimo !== u.primero ? ' a ' + fd(u.ultimo) : ''})</li>`; }).join('')}</ul></div>`;
     }
   }
-  // v260 -- Stock de cada insumo a una fecha elegida (por campo si el
-  // producto se guarda por campo). Misma cuenta que el backend
-  // (getStockProductos_), pero solo con los movimientos hasta esa fecha.
   h += `<div class="panel">
-    <div class="panel-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">Stock de insumos a una fecha
-      <input type="date" id="in-stock-fecha" value="${S.insStockFecha || today()}" style="font-size:13px;padding:4px 8px;font-weight:400" onchange="S.insStockFecha=this.value; renderStockInsumosAFecha_()">
-      <select id="in-stock-cat" style="font-size:13px;padding:4px 8px;font-weight:400" onchange="S.insStockCat=this.value; renderStockInsumosAFecha_()">
+    <div class="panel-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">Stock de insumos al
+      <input type="date" id="in-stock-fecha" value="${S.insStockFecha || today()}" style="font-size:13px;padding:4px 8px;font-weight:400" onchange="S.insStockFecha=this.value; render()">
+      <select id="in-stock-cat" style="font-size:13px;padding:4px 8px;font-weight:400" onchange="S.insStockCat=this.value; render()">
         <option value="">Todas las categorías</option>
         ${[...new Set(productos.map(p => p.categoria).filter(Boolean))].map(c => `<option value="${c}" ${S.insStockCat === c ? 'selected' : ''}>${c}</option>`).join('')}
       </select>
-      <button class="btn btn-secondary btn-sm" onclick="exportarInsumosExcel_()" style="margin-left:auto">⬇ Descargar Excel</button>
+      <button class="btn btn-secondary btn-sm" onclick="exportarInsumosExcel_()" style="margin-left:auto">⬇ Excel de todos los movimientos</button>
     </div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:8px">Tocá <b>Ver movimientos</b> en un producto para ver su planilla de entradas y salidas.</div>
     <div id="in-stock-fecha-tabla">${buildStockInsumosAFecha_(S.insStockFecha || today(), S.insStockCat || '')}</div>
   </div>`;
-
-  const categoriasIns = [...new Set(productos.map(p => p.categoria).filter(Boolean))];
-  // ── Panel Precios Vigentes ──────────────────────────────────────────────
-  h += `<div class="panel">
-    <div class="panel-title">💲 Precios vigentes por producto</div>
-    <div style="font-size:12px;color:var(--text3);margin-bottom:12px">
-      El sistema usa el último precio registrado <strong>antes o en</strong> la fecha de cada consumo.
-      Para actualizar el precio a partir de hoy (o de otra fecha), registralo acá.
-      <button class="btn btn-secondary btn-sm" style="margin-left:8px" onclick="goto('insumos_precios')">📅 Cargar y revisar los precios mes por mes</button>
-    </div>
-    <div class="tw"><table class="dt"><thead><tr>
-      <th>Producto</th><th>Categoría</th><th class="tr">Último precio</th><th class="tr">Vigente desde</th>
-      <th style="min-width:220px">Nuevo precio desde</th>
-    </tr></thead><tbody>`;
-  productos.filter(p=>p.activo===true||String(p.activo).toUpperCase()==='TRUE').forEach(p => {
-    const pid = p.producto_id;
-    const comprasProducto = compras
-      .filter(c => String(c.producto_id) === String(pid) && Number(c.precio_unitario) > 0)
-      .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
-    const ultimo = comprasProducto[0];
-    h += `<tr>
-      <td><strong>${p.nombre}</strong></td>
-      <td><span class="pill pill-${p.categoria==='Veterinaria'?'clay':'green'}" style="font-size:11px">${p.categoria||'—'}</span></td>
-      <td class="tr">${ultimo ? '$ '+fn(Number(ultimo.precio_unitario)) : '<span style="color:var(--text3);font-size:11px">sin precio</span>'}</td>
-      <td class="tr" style="color:var(--text3);font-size:12px">${ultimo ? fd(ultimo.fecha) : '—'}</td>
-      <td>
-        <div style="display:flex;gap:6px;align-items:center">
-          <input type="number" class="pv-nuevo-precio" data-pid="${pid}" data-nombre="${p.nombre}"
-            placeholder="$ nuevo precio" min="0" step="0.01"
-            style="width:120px;font-size:13px;padding:4px 6px">
-          <input type="date" class="pv-nueva-fecha" data-pid="${pid}" value="${today()}"
-            style="font-size:13px;padding:4px 6px">
-          <button class="btn btn-primary btn-sm pv-guardar" data-pid="${pid}" data-nombre="${p.nombre}"
-            style="font-size:11px;padding:4px 10px;white-space:nowrap">✓ Actualizar</button>
-        </div>
-      </td>
-    </tr>`;
-  });
-  h += `</tbody></table></div></div>`;
-
-  h += '<div class="section-label">Productos</div>';
-  // Enriquecer productos con stock actual
-  const stockMap_ = {};
-  (S.stockProductos || []).forEach(p => { stockMap_[String(p.producto_id)] = p; });
-  const productosConStock = (S.cache.productos || []).map(p => {
-    const sp = stockMap_[String(p.producto_id)];
-    let stockStr = '—';
-    if (sp) {
-      if (sp.por_campo && sp.stock_por_campo) {
-        const campos_ = S.catalogs?.campos || [];
-        stockStr = Object.entries(sp.stock_por_campo)
-          .map(([cid, cant]) => { const c = campos_.find(x => String(x.campo_id) === String(cid)); return `${c?.nombre||cid}: ${Number(cant).toLocaleString('es-AR')}`; })
-          .join(' / ');
-      } else {
-        stockStr = sp.stock !== null && sp.stock !== undefined ? Number(sp.stock).toLocaleString('es-AR') + ' ' + (p.unidad||'') : '—';
-      }
-    }
-    return { ...p, _stock: stockStr };
-  });
-  h += buildEntityTable(productosConStock, [
-    { key: 'nombre', label: 'Nombre' },
-    { key: 'categoria', label: 'Categoría' },
-    { key: 'unidad', label: 'Unidad' },
-    { key: 'materia_seca_pct', label: 'MS %', render: v => (v !== '' && v != null && Number(v) > 0) ? fn(Number(v), 0) + ' %' : '—' },
-    { key: 'por_campo', label: 'Por campo', render: v => esPorCampo_(v) ? '<span class="pill pill-gold">Sí, por campo</span>' : '<span class="pill pill-green">Pozo común</span>' },
-    { key: '_stock', label: 'Stock actual', render: v => `<span style="font-weight:600;color:var(--gold)">${v}</span>` },
-    { key: 'activo', label: 'Activo', render: v => String(v).toUpperCase() === 'TRUE' || v === true ? 'Sí' : 'No' },
-  ], 'productos', 'producto_id');
-
-  h += `<div class="section-label">Historial de insumos</div>
-  <div class="fgrid" style="margin-bottom:10px">
-    <div class="fg"><label>Filtrar por categoría</label>
-      <select id="in-hist-filtro-categoria" onchange="document.getElementById('in-hist-filtro-producto').innerHTML = productoFiltroOptionsHtml_(this.value ? (S.catalogs.productos||[]).filter(p => p.categoria === this.value) : (S.catalogs.productos||[])); renderInsumosHistorialFiltrado()">
-        <option value="">Todas las categorías</option>
-        ${categoriasIns.map(c => `<option value="${c}">${c}</option>`).join('')}
-      </select>
-    </div>
-    <div class="fg"><label>Filtrar por producto</label>
-      <select id="in-hist-filtro-producto" onchange="actualizarFiltroCampoHistorial_(); renderInsumosHistorialFiltrado()">${productoFiltroOptionsHtml_(productos)}</select>
-    </div>
-    <div class="fg"><label>Campo</label>
-      <select id="in-hist-filtro-campo" onchange="
-        const ri=document.getElementById('in-hist-filtro-rodeo');
-        const rods=(S.catalogs.rodeos||[]).filter(r=>!this.value||String(r.campo_id)===this.value);
-        ri.innerHTML='<option value=&quot;&quot;>Todos los rodeos</option>'+rodeoOptionsHtml(rods);
-        renderInsumosHistorialFiltrado()">
-        <option value="">Todos los campos</option>
-        ${campos.map(c => `<option value="${c.campo_id}">${c.nombre}</option>`).join('')}
-      </select>
-    </div>
-    <div class="fg"><label>Rodeo</label>
-      <select id="in-hist-filtro-rodeo" onchange="renderInsumosHistorialFiltrado()">
-        <option value="">Todos los rodeos</option>
-        ${(S.catalogs?.rodeos||[]).map(r=>`<option value="${r.rodeo_id}">${r.nombre}</option>`).join('')}
-      </select>
-    </div>
-    <div class="fg"><label>Desde</label><input type="date" id="in-hist-desde" onchange="renderInsumosHistorialFiltrado()"></div>
-    <div class="fg"><label>Hasta</label><input type="date" id="in-hist-hasta" onchange="renderInsumosHistorialFiltrado()"></div>
-    <div class="fg" style="justify-content:flex-end"><label>&nbsp;</label><button class="btn btn-secondary" onclick="exportarInsumosExcel_()" title="Baja los movimientos con estos filtros, con el saldo de cada insumo">⬇ Descargar Excel</button></div>
-  </div>
-  </div>
-  <div id="in-historial-tabla">${buildInsumosHistorial_(compras, consumos, '', '', '', '', '', '', S.cache.traslados_insumos || [], S.cache.ajustes_insumos || [])}</div>`;
-
   return h;
 }
 
@@ -461,13 +337,15 @@ function buildStockInsumosAFecha_(fecha, categoria) {
   const n = v => (v ? fn(v) : '—');
   let h = '';
   if (difieren) h += `<div style="font-size:12px;color:var(--red);margin-bottom:8px">⚠ ${difieren} producto(s) no coinciden con el stock actual del sistema (posible movimiento con fecha futura). Revisalos en el historial.</div>`;
-  h += `<div class="tw"><table class="dt"><thead><tr><th>Producto</th><th>Categoría</th><th class="tr">Total</th>${campos.map(c => `<th class="tr">${c.nombre}</th>`).join('')}<th>Unidad</th></tr></thead><tbody>`;
+  h += `<div class="tw"><table class="dt"><thead><tr><th>Producto</th><th>Categoría</th><th class="tr">Total</th>${campos.map(c => `<th class="tr">${c.nombre}</th>`).join('')}<th>Unidad</th><th></th></tr></thead><tbody>`;
   filas.forEach(f => {
     h += `<tr${f.dif ? ' style="background:var(--red-bg,#fdecea)"' : ''}><td><strong>${f.p.nombre}</strong>${f.pc ? ' <span class="pill pill-gold" style="font-size:10px">por campo</span>' : ''}</td>
       <td style="font-size:12px;color:var(--text2)">${f.p.categoria || '—'}</td>
       <td class="tr"><strong>${fn(f.total)}</strong></td>
       ${campos.map(c => `<td class="tr">${f.pc ? n(f.porCampo[String(c.campo_id)] || 0) : '<span style="color:var(--text3)">común</span>'}</td>`).join('')}
-      <td style="font-size:12px;color:var(--text2)">${f.p.unidad || ''}</td></tr>`;
+      <td style="font-size:12px;color:var(--text2)">${f.p.unidad || ''}</td>
+      <td class="tr"><a href="javascript:void(0)" style="font-weight:600;white-space:nowrap" onclick="S._insStockVer=(String(S._insStockVer)==='${f.p.producto_id}'?'':'${f.p.producto_id}');render()">${String(S._insStockVer) === String(f.p.producto_id) ? 'Ocultar' : 'Ver movimientos'}</a></td></tr>`;
+    if (String(S._insStockVer) === String(f.p.producto_id)) h += `<tr><td colspan="${campos.length + 5}" style="background:var(--bg2);padding:12px 14px"><div id="ins-kardex">${insKardex351_(f.p.producto_id, 'stock')}</div></td></tr>`;
   });
   h += '</tbody></table></div>';
   return h;
@@ -894,6 +772,7 @@ function attachInsumosEvents() {
     if (!cw || !pw || !rw) return;
     cw.style.display = esCompra ? 'flex' : 'none';
     pw.style.display = esCompra ? 'flex' : 'none';
+    const fw = document.getElementById('in-factura-wrap'); if (fw) fw.style.display = esCompra ? 'flex' : 'none'; // v351
     // in-campo-wrap: lo maneja actualizarCampoCompraInsumo_ según producto
     if (kw && (esCompra || esTraslado || esAjuste)) kw.style.display = 'none'; // cada uno de estos 3 tiene su propio campo (o ninguno)
     rw.style.display = (esCompra || esTraslado || esAjuste) ? 'none' : 'flex'; // ninguno de estos tres es de un rodeo
@@ -915,6 +794,8 @@ function attachInsumosEvents() {
     p.classList.add('selected');
     applyInsumoTipoUI(p.dataset.tipo);
   });
+  // v351 -- el formulario arranca con el último producto elegido (el de "Movimientos de…")
+  { const selP = document.getElementById('in-producto'); const kp = insKardexProd351_(); if (selP && kp && [...selP.options].some(o => String(o.value) === String(kp))) selP.value = kp; }
   applyInsumoTipoUI('Consumo'); // default es Consumo — mostrar campo/rodeo desde el inicio
 
   const npSave = document.getElementById('np-save');
@@ -934,8 +815,9 @@ function attachInsumosEvents() {
       if (sel) {
         sel.innerHTML = productoOptionsHtml(S.catalogs.productos || []);
         const nuevo = (S.catalogs.productos || []).find(p => p.nombre === nombre);
-        if (nuevo) sel.value = nuevo.producto_id;
+        if (nuevo) { sel.value = nuevo.producto_id; S._insKProd = nuevo.producto_id; }
       }
+      insKardexRender351_();
       actualizarCampoCompraInsumo_();
       document.getElementById('np-nombre').value = '';
       document.getElementById('np-unidad').value = '';
@@ -972,6 +854,12 @@ function attachInsumosEvents() {
           observaciones: document.getElementById('in-obs').value.trim(),
           campo_id: esPorCampo ? campoCompraId : '',
         };
+        // v351 -- N° de factura: columna propia desde el backend v40; antes, va en la observación
+        const nroFac = (document.getElementById('in-nro-factura')?.value || '').trim();
+        if (nroFac) {
+          if ((await backendVersion_()) >= 40) data.nro_factura = nroFac;
+          else data.observaciones = ('Factura ' + nroFac + (data.observaciones ? ' · ' + data.observaciones : '')).trim();
+        }
         opGuardar = { entity: 'compras_insumos', data };
       } else if (esTraslado) {
         const producto = ((S.catalogs && S.catalogs.productos) || []).find(p => String(p.producto_id) === String(productoId));
@@ -1048,6 +936,7 @@ function attachInsumosEvents() {
         S.stockProductos = null;
         await loadStockProductos();
       }
+      S._insKProd = productoId; // v351 -- la planilla de abajo sigue mostrando este producto
       const nombreTipo = esCompra ? 'Compra' : esTraslado ? 'Traslado' : esAjuste ? 'Ajuste' : 'Consumo';
       toast(nombreTipo + ' registrado', 'ok');
       if (!lote) await loadEntity(entidadGuardada, true);
@@ -1305,4 +1194,167 @@ async function ip330DividirSospechosos_() {
     for (const c of lst) await apiCall('update', { body: { entity: 'compras_insumos', id: c.compra_id, data: { ...c, precio_unitario: Math.round(Number(c.precio_unitario) / 1000 * 10000) / 10000 } } });
     toast('✓ ' + lst.length + ' precio(s) corregido(s)', 'ok'); await ip330Refrescar_();
   } catch (err) { toast(err.message, 'err'); }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// v351 -- MOVIMIENTOS DE UN PRODUCTO (Crist, 09/12/2026)
+// Entradas, salidas y saldo de UN producto (nunca todos juntos), con el $ de
+// cada consumo y el costo por actividad. Para que coincida con los dashboards:
+// - período por defecto = la campaña, y los consumos se asignan por su campaña
+//   (campanaEfectiva_), igual que Alimentación y Veterinaria;
+// - el $ de cada consumo sale de egPrecioVigenteProducto_, el mismo precio que
+//   usan los dashboards (precio vigente a la fecha del consumo).
+// ═══════════════════════════════════════════════════════════════════════
+function insKardexProd351_() {
+  const prods = ((S.catalogs && S.catalogs.productos) || []).filter(p => p.activo === true || String(p.activo).toUpperCase() === 'TRUE');
+  if (S._insKProd && prods.some(p => String(p.producto_id) === String(S._insKProd))) return S._insKProd;
+  const pr = prods.slice().sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es'))[0];
+  return pr ? pr.producto_id : '';
+}
+function insKardexCtx351_() {
+  const k = S._insK || (S._insK = {});
+  const camps = (S.cache.campanas || []).slice().sort((a, b) => String(b.fecha_inicio || '').localeCompare(String(a.fecha_inicio || '')));
+  if (!k.periodo) { const act = (typeof campanaActivaGet_ === 'function' && campanaActivaGet_()) || camps[0]; k.periodo = act ? String(act.campana_id) : 'fechas'; }
+  const camp = k.periodo === 'fechas' ? null : camps.find(c => String(c.campana_id) === String(k.periodo)) || null;
+  if (!camp && k.periodo !== 'fechas') k.periodo = 'fechas';
+  const desde = camp ? String(camp.fecha_inicio || '') : (k.desde || '');
+  const hastaC = camp ? String(camp.fecha_fin || '') : (k.hasta || '');
+  const hasta = camp ? (hastaC && hastaC < today() ? hastaC : today()) : hastaC;
+  return { k, camps, camp, desde, hasta, campo: k.campo || '' };
+}
+window.insKardexSet351_ = function (campo, valor) {
+  const k = S._insK || (S._insK = {});
+  k[campo] = valor;
+  insKardexRender351_();
+};
+window.insKardexRender351_ = function () {
+  const el = document.getElementById('ins-kardex');
+  if (!el) return;
+  const enStock = (S._insTab || 'cargar') === 'stock';
+  el.innerHTML = insKardex351_(enStock ? S._insStockVer : insKardexProd351_(), enStock ? 'stock' : 'cargar');
+  ['compras_insumos:compra_id', 'consumos_insumos:consumo_id', 'traslados_insumos:traslado_id', 'ajustes_insumos:ajuste_id'].forEach(x => { const [e, i] = x.split(':'); attachTableDeleteEvents(e, i); });
+};
+function insFactura351_(c) {
+  if (c.nro_factura) return String(c.nro_factura);
+  const m = /Factura\s+(?:.*?\s)?(\d{1,5}-\d{3,8})/i.exec(String(c.observaciones || '')) || /(?:fac(?:tura)?\.?\s*(?:n[°º]?\s*)?)(\d{1,5}-\d{3,8})/i.exec(String(c.observaciones || ''));
+  return m ? m[1] : '';
+}
+function insKardex351_(productoId, donde) {
+  const p = ((S.catalogs && S.catalogs.productos) || []).find(x => String(x.producto_id) === String(productoId));
+  if (!p) return '<div class="empty-state"><span class="ico">◌</span><div class="msg">Elegí un producto arriba para ver sus movimientos.</div></div>';
+  if (S.cache.consumos_insumos === undefined || S.cache.compras_insumos === undefined) return '<div class="empty-state"><span class="ico">◌</span><div class="msg">Cargando datos…</div></div>';
+  const { k, camps, camp, desde, hasta, campo } = insKardexCtx351_();
+  const pid = String(productoId), porCampo = esPorCampo_(p.por_campo), u = p.unidad || '';
+  const campos = (S.catalogs && S.catalogs.campos) || [];
+  const rodeosPorId = Object.fromEntries(((S.catalogs && S.catalogs.rodeos) || []).map(r => [String(r.rodeo_id), r]));
+  const mio = x => String(x.producto_id) === pid;
+  let compras = (S.cache.compras_insumos || []).filter(mio);
+  let consumos = (S.cache.consumos_insumos || []).filter(mio);
+  let traslados = (porCampo && campo) ? (S.cache.traslados_insumos || []).filter(mio) : [];
+  let ajustes = (S.cache.ajustes_insumos || []).filter(mio);
+  // Campo: en productos por campo filtra todo (con traslados); en stock común solo
+  // tiene sentido para los consumos (el stock es uno solo) → se muestran solo esos.
+  const soloConsumos = !!campo && !porCampo;
+  if (campo) {
+    consumos = consumos.filter(c => String(c.campo_id) === String(campo));
+    if (porCampo) {
+      compras = compras.filter(c => String(c.campo_id) === String(campo));
+      ajustes = ajustes.filter(a => String(a.campo_id) === String(campo));
+      traslados = traslados.filter(t => String(t.campo_origen_id) === String(campo) || String(t.campo_destino_id) === String(campo));
+    } else { compras = []; ajustes = []; }
+  }
+  const esPrecio = c => !(Number(c.cantidad) > 0); // valorización de precio (cantidad 0): no mueve stock
+  const enRango = f => (!desde || String(f) >= desde) && (!hasta || String(f) <= hasta);
+  // Saldo inicial
+  let saldoIni = 0;
+  if (desde && !soloConsumos) {
+    compras.forEach(c => { if (String(c.fecha) < desde) saldoIni += Number(c.cantidad) || 0; });
+    consumos.forEach(c => { if (String(c.fecha) < desde) saldoIni -= Number(c.cantidad) || 0; });
+    ajustes.forEach(a => { if (String(a.fecha) < desde) saldoIni += Number(a.cantidad) || 0; });
+    traslados.forEach(t => { if (String(t.fecha) >= desde) return; const q = Number(t.cantidad) || 0; if (String(t.campo_destino_id) === String(campo)) saldoIni += q; if (String(t.campo_origen_id) === String(campo)) saldoIni -= q; });
+  }
+  const campNom = id => { const c = (S.cache.campanas || []).find(x => String(x.campana_id) === String(id)); return c ? c.nombre : ''; };
+  const movs = [];
+  compras.filter(c => enRango(c.fecha) && !esPrecio(c)).forEach(c => {
+    const fac = insFactura351_(c), pu = Number(c.precio_unitario) || 0;
+    movs.push({ fecha: c.fecha, tipo: 'Compra', cls: 'pill-green', ent: Number(c.cantidad) || 0, sal: 0,
+      det: [fac ? 'Fac. ' + fac : '', c.proveedor || '', porCampo && c.campo_id ? campoNombre(c.campo_id) : '', !(pu > 0) ? '⚠ FALTA PRECIO' : ''].filter(Boolean).join(' · ') || '—',
+      pesos: pu > 0 ? pu * (Number(c.cantidad) || 0) : 0, entity: 'compras_insumos', idCol: 'compra_id', id: c.compra_id });
+  });
+  // Costo por actividad: TODOS los consumos de la campaña (aunque la fecha caiga
+  // fuera del período), como el dashboard. Con período por fechas, los del rango.
+  const porAct = { cria: 0, recria: 0, engorde: 0, otra: 0 };
+  let fueraRango = 0, sinPrecio = 0;
+  consumos.forEach(c => {
+    const cant = Number(c.cantidad) || 0, precio = egPrecioVigenteProducto_(c.producto_id, c.fecha), costo = cant * precio;
+    const campC = campanaEfectiva_(c.fecha, c.campana_id);
+    const deLaCamp = camp ? campC === String(camp.campana_id) : enRango(c.fecha);
+    if (deLaCamp) {
+      const r = rodeosPorId[String(c.rodeo_id)];
+      const act = r ? ciActDeRodeo_(r) : 'otra';
+      porAct[porAct[act] !== undefined ? act : 'otra'] += costo;
+      if (!enRango(c.fecha)) fueraRango++;
+      if (!(precio > 0)) sinPrecio++;
+    }
+    if (!enRango(c.fecha)) return;
+    const otraCamp = camp && campC && campC !== String(camp.campana_id) ? campNom(campC) : '';
+    movs.push({ fecha: c.fecha, tipo: 'Consumo', cls: 'pill-clay', ent: 0, sal: cant,
+      det: [porCampo || !campo ? (c.campo_id ? campoNombre(c.campo_id) : '') : '', c.rodeo_id ? rodeoNombre(c.rodeo_id) : '', String(c.observaciones || '').replace(/\s*\[(iatf|editado)\]/gi, m => /iatf/i.test(m) ? ' · IATF' : ''), otraCamp ? '<span class="pill pill-gold" style="font-size:10px">campaña ' + otraCamp + '</span>' : ''].filter(Boolean).join(' · ') || '—',
+      pesos: costo, sinPrecio: !(precio > 0), entity: 'consumos_insumos', idCol: 'consumo_id', id: c.consumo_id });
+  });
+  traslados.filter(t => enRango(t.fecha)).forEach(t => {
+    const entra = String(t.campo_destino_id) === String(campo);
+    movs.push({ fecha: t.fecha, tipo: 'Traslado', cls: 'pill-blue', ent: entra ? Number(t.cantidad) || 0 : 0, sal: entra ? 0 : Number(t.cantidad) || 0,
+      det: (entra ? 'Desde ' + campoNombre(t.campo_origen_id) : 'Hacia ' + campoNombre(t.campo_destino_id)) + (t.observaciones ? ' · ' + t.observaciones : ''), pesos: 0, entity: 'traslados_insumos', idCol: 'traslado_id', id: t.traslado_id });
+  });
+  ajustes.filter(a => enRango(a.fecha)).forEach(a => {
+    const q = Number(a.cantidad) || 0;
+    movs.push({ fecha: a.fecha, tipo: 'Ajuste', cls: q >= 0 ? 'pill-green' : 'pill-clay', ent: q > 0 ? q : 0, sal: q < 0 ? -q : 0, det: a.observaciones || '—', pesos: 0, entity: 'ajustes_insumos', idCol: 'ajuste_id', id: a.ajuste_id });
+  });
+  const orden = { Compra: 0, Ajuste: 1, Traslado: 2, Consumo: 3 };
+  movs.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || orden[a.tipo] - orden[b.tipo]);
+  let saldo = saldoIni, entT = 0, salT = 0, costoCons = 0;
+  movs.forEach(m => { saldo += m.ent - m.sal; m.saldo = saldo; entT += m.ent; salT += m.sal; if (m.tipo === 'Consumo') costoCons += m.pesos; });
+  const pv = egPrecioVigenteProducto_(pid, today());
+  const nomCampo = campo ? campoNombre(campo) : '';
+  const sel = (v, x) => String(v) === String(x) ? 'selected' : '';
+  let h = `<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+    <div class="panel-title" style="margin:0">Movimientos de ${p.nombre}${nomCampo ? ' — ' + nomCampo : ''}</div>
+    <span style="font-size:12px;color:var(--text3)">${u}${porCampo ? ' · se guarda por campo' : ' · stock común'} · precio vigente hoy: ${pv > 0 ? '$ ' + fn(pv, pv % 1 ? 2 : 0) + ' por ' + (u || 'unidad') : '<span style="color:var(--red)">sin precio</span>'} · <a href="javascript:void(0)" onclick="S._ipProd='${pid}';goto('insumos_precios')">ver precios por mes</a></span>
+  </div>
+  <div class="fgrid" style="margin-bottom:10px">
+    <div class="fg" style="min-width:240px"><label>Período</label><select onchange="insKardexSet351_('periodo', this.value)">
+      ${camps.map(c => `<option value="${c.campana_id}" ${sel(k.periodo, c.campana_id)}>Campaña ${c.nombre}${esPorCampo_(c.activa) ? ' (activa)' : ''}</option>`).join('')}
+      <option value="fechas" ${sel(k.periodo, 'fechas')}>Entre fechas…</option></select></div>
+    ${k.periodo === 'fechas' ? `<div class="fg"><label>Desde</label><input type="date" value="${k.desde || ''}" onchange="insKardexSet351_('desde', this.value)"></div>
+    <div class="fg"><label>Hasta</label><input type="date" value="${k.hasta || ''}" onchange="insKardexSet351_('hasta', this.value)"></div>` : `<div class="fg"><label>Fechas</label><div style="font-size:13px;padding:8px 0">${fd(desde)} al ${fd(hasta)}</div></div>`}
+    <div class="fg"><label>Campo</label><select onchange="insKardexSet351_('campo', this.value)"><option value="">Todos los campos</option>${campos.map(c => `<option value="${c.campo_id}" ${sel(campo, c.campo_id)}>${c.nombre}</option>`).join('')}</select></div>
+  </div>`;
+  const kpi = (l, v, st) => `<div class="kpi"${st ? ' style="' + st + '"' : ''}><div class="kpi-label">${l}</div><div class="kpi-val" style="font-size:18px">${v}</div></div>`;
+  const q = v => fn(v, v % 1 ? 2 : 0) + ' ' + u;
+  h += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:10px">
+    ${soloConsumos ? '' : kpi('Saldo al ' + fd(desde || (movs[0] && movs[0].fecha) || today()), q(saldoIni))}
+    ${soloConsumos ? '' : kpi('Entradas', '+ ' + q(entT))}
+    ${kpi(soloConsumos ? 'Consumido en ' + nomCampo : 'Salidas', '− ' + q(salT))}
+    ${soloConsumos ? '' : kpi('Saldo al ' + fd(hasta || today()), q(saldo), 'background:var(--green-bg)')}
+    ${kpi('Costo de lo consumido', '$ ' + fn(Math.round(costoCons)), 'background:var(--clay-bg)')}
+  </div>`;
+  if (soloConsumos) h += `<div style="font-size:12px;color:var(--text3);margin-bottom:8px">${p.nombre} es de stock común (un solo stock para todos los campos): con un campo elegido se ven solo los consumos de ese campo, sin saldo.</div>`;
+  const actTxt = [['cria', 'Cría'], ['recria', 'Recría'], ['engorde', 'Terminación']].map(([a, l]) => `<span class="pill pill-green" style="font-size:12px">${l} $ ${fn(Math.round(porAct[a]))}</span>`).join(' ');
+  h += `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;margin-bottom:10px">
+    <b>Costo por actividad${camp ? ' (campaña ' + camp.nombre + ')' : ''}:</b> ${actTxt}${porAct.otra ? ` <span class="pill pill-gold" style="font-size:12px">Sin actividad $ ${fn(Math.round(porAct.otra))}</span>` : ''}
+    <span style="font-size:11.5px;color:var(--text3)">mismo precio y misma campaña que el dashboard de cada actividad${fueraRango ? ' · incluye ' + fueraRango + ' consumo(s) de esta campaña con fecha fuera del período' : ''}</span>
+    ${sinPrecio ? `<span style="font-size:12px;color:var(--red);font-weight:600">⚠ ${sinPrecio} consumo(s) sin precio: cuentan $ 0</span>` : ''}
+  </div>`;
+  if (!movs.length) return h + `<div class="empty-state"><span class="ico">◌</span><div class="msg">No hay movimientos de ${p.nombre} en este período.</div></div>`;
+  h += `<div class="tw"><table class="dt"><thead><tr><th>Fecha</th><th>Movimiento</th><th>Detalle</th><th class="tr">Entrada</th><th class="tr">Salida</th>${soloConsumos ? '' : '<th class="tr">Saldo</th>'}<th class="tr">$</th><th></th></tr></thead><tbody>`;
+  movs.slice().reverse().forEach(m => {
+    h += `<tr><td style="white-space:nowrap">${fd(m.fecha)}</td><td><span class="pill ${m.cls}">${m.tipo}</span></td><td style="font-size:12.5px">${m.det}</td>
+      <td class="tr">${m.ent ? fn(m.ent, m.ent % 1 ? 2 : 0) : '—'}</td><td class="tr">${m.sal ? fn(m.sal, m.sal % 1 ? 2 : 0) : '—'}</td>
+      ${soloConsumos ? '' : `<td class="tr"><strong>${fn(m.saldo, m.saldo % 1 ? 2 : 0)}</strong></td>`}
+      <td class="tr" style="white-space:nowrap">${m.pesos ? '$ ' + fn(Math.round(m.pesos)) : (m.sinPrecio ? '<span style="color:var(--red)">sin precio</span>' : '—')}</td>
+      <td><div class="row-actions"><button class="icon-btn" data-edit="${m.id}" data-entity="${m.entity}" data-idcol="${m.idCol}" title="Corregir">✎</button><button class="icon-btn danger" data-del="${m.id}" data-entity="${m.entity}" data-idcol="${m.idCol}" title="Eliminar">✕</button></div></td></tr>`;
+  });
+  h += `</tbody></table></div><div style="font-size:11.5px;color:var(--text3);margin-top:6px">Lo más nuevo arriba. El saldo de cada fila es el stock después de ese movimiento.</div>`;
+  return h;
 }

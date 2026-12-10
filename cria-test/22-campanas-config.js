@@ -464,12 +464,14 @@ function buildABM() {
     { k: 'rodeos',      label: '🐄 Rodeos' },
     { k: 'compradores', label: '🤝 Compradores' },
     { k: 'corrales',    label: '🏭 Corrales (Terminación)' },
+    { k: 'productos',   label: '🧪 Productos (insumos)' }, // v351 -- antes estaba en Insumos
   ];
   let h = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">`;
   tabs.forEach(t => {
     h += `<button class="btn ${tab===t.k?'btn-primary':'btn-secondary'}" onclick="S.abmTab='${t.k}';render()">${t.label}</button>`;
   });
   h += `</div>`;
+  if (tab === 'productos') return h + buildABMProductos351_();
 
   if (tab === 'campos') {
     const campos = (S.catalogs && S.catalogs.campos) || [];
@@ -1074,6 +1076,7 @@ function attachConfigEvents() {
 
 function attachABMEvents() {
   const tab = S.abmTab || 'campos';
+  if (tab === 'productos') { attachABMProductos351_(); return; }
   function disableBtn(btn, label) { btn.disabled = true; btn.style.opacity = '0.4'; btn.style.cursor = 'wait'; btn.textContent = '⏳ Guardando…'; }
   function enableBtn(btn, label) { btn.disabled = false; btn.style.opacity = ''; btn.style.cursor = ''; btn.textContent = label; }
 
@@ -1179,4 +1182,72 @@ function sortEntityTable(entity, key) {
     S.sort[entity] = { key, dir: 'asc' };
   }
   render();
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════
+// v351 -- CONFIGURACIÓN › PRODUCTOS (antes al pie de Insumos). Se crean una vez
+// (nombre, categoría, unidad, materia seca, por campo) y se editan acá.
+// ═══════════════════════════════════════════════════════════════════════
+function buildABMProductos351_() {
+  if (!S.cache.productos) {
+    if (!S._abmProdCargando) { S._abmProdCargando = true; Promise.all([loadEntity('productos'), S.stockProductos ? null : loadStockProductos()].map(x => Promise.resolve(x).catch(() => {}))).then(() => { S._abmProdCargando = false; render(); }); }
+    return '<div class="empty-state"><span class="ico">◌</span><div class="msg">Cargando productos…</div></div>';
+  }
+  const verInact = !!S._abmProdInact;
+  const stockMap = {}; (S.stockProductos || []).forEach(p => { stockMap[String(p.producto_id)] = p; });
+  const activo = p => p.activo === true || String(p.activo).toUpperCase() === 'TRUE';
+  const lista = (S.cache.productos || []).filter(p => verInact || activo(p))
+    .slice().sort((a, b) => (activo(b) - activo(a)) || String(a.categoria || '').localeCompare(String(b.categoria || ''), 'es') || String(a.nombre).localeCompare(String(b.nombre), 'es'))
+    .map(p => {
+      const sp = stockMap[String(p.producto_id)];
+      let st = '—';
+      if (sp) st = sp.por_campo && sp.stock_por_campo ? Object.entries(sp.stock_por_campo).map(([cid, c]) => campoNombre(cid) + ': ' + Number(c).toLocaleString('es-AR')).join(' / ') : (sp.stock != null ? Number(sp.stock).toLocaleString('es-AR') + ' ' + (p.unidad || '') : '—');
+      return Object.assign({}, p, { _stock: st });
+    });
+  let h = `<div class="panel">
+    <div class="panel-title">Nuevo producto</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:8px">Se crea una vez y se usa en Insumos, en los importadores y en las facturas. También se puede crear desde Insumos › Cargar (+ Nuevo producto).</div>
+    <div class="fgrid">
+      <div class="fg"><label>Nombre</label><input type="text" id="abm-np-nombre" placeholder="Ej: Núcleo proteico"></div>
+      <div class="fg"><label>Categoría</label><select id="abm-np-categoria"><option value="Alimentación">Alimentación</option><option value="Veterinaria">Veterinaria</option></select></div>
+      <div class="fg"><label>Unidad</label><input type="text" id="abm-np-unidad" placeholder="Ej: kg, cc, dosis, rollos, ha"></div>
+      <div class="fg"><label>Materia seca (%) <span class="opt">— opcional, alimentos en kg</span></label><input type="number" id="abm-np-ms" min="0" max="100" step="0.1" placeholder="Ej: 88"></div>
+    </div>
+    <label style="display:flex;align-items:center;gap:7px;font-size:13px;margin-top:6px;cursor:pointer"><input type="checkbox" id="abm-np-por-campo" style="width:auto"> Se guarda por separado en cada campo (ej: rollos, silo); si no, un solo stock común</label>
+    <button class="btn btn-primary" id="abm-np-save" style="margin-top:10px">➕ Crear producto</button>
+  </div>
+  <div class="panel"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px">
+    <div class="panel-title" style="margin:0">Productos creados <span class="count-badge">${lista.length}</span></div>
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer"><input type="checkbox" style="width:auto" ${verInact ? 'checked' : ''} onchange="S._abmProdInact=this.checked;render()"> Mostrar inactivos</label>
+  </div>`;
+  h += buildEntityTable(lista, [
+    { key: 'nombre', label: 'Nombre' },
+    { key: 'categoria', label: 'Categoría' },
+    { key: 'unidad', label: 'Unidad' },
+    { key: 'materia_seca_pct', label: 'MS %', render: v => (v !== '' && v != null && Number(v) > 0) ? fn(Number(v), 0) + ' %' : '—' },
+    { key: 'por_campo', label: 'Stock', render: v => esPorCampo_(v) ? '<span class="pill pill-gold">Por campo</span>' : '<span class="pill pill-green">Común</span>' },
+    { key: '_stock', label: 'Stock actual', render: v => `<span style="font-weight:600">${v}</span>` },
+    { key: 'activo', label: 'Activo', render: v => String(v).toUpperCase() === 'TRUE' || v === true ? 'Sí' : '<span style="color:var(--text3)">No</span>' },
+  ], 'productos', 'producto_id');
+  return h + '</div>';
+}
+function attachABMProductos351_() {
+  attachTableDeleteEvents('productos', 'producto_id');
+  const b = document.getElementById('abm-np-save');
+  if (!b) return;
+  b.onclick = async () => {
+    const g = id => document.getElementById(id);
+    const nombre = g('abm-np-nombre').value.trim(), unidad = g('abm-np-unidad').value.trim(), ms = g('abm-np-ms').value.trim();
+    if (!nombre || !unidad) { toast('Completá nombre y unidad del producto.', 'err'); return; }
+    if (ms !== '' && (Number(ms) <= 0 || Number(ms) > 100)) { toast('La materia seca debe ser un porcentaje entre 0 y 100.', 'err'); return; }
+    if ((S.cache.productos || []).some(p => String(p.nombre).trim().toLowerCase() === nombre.toLowerCase()) && !confirm('Ya hay un producto llamado "' + nombre + '". ¿Crear otro igual?')) return;
+    b.disabled = true;
+    try {
+      await apiCall('create', { body: { entity: 'productos', data: { nombre, categoria: g('abm-np-categoria').value, unidad, activo: true, por_campo: g('abm-np-por-campo').checked, materia_seca_pct: ms } } });
+      await Promise.all([loadCatalogs(), loadEntity('productos', true)]);
+      toast('Producto creado: ' + nombre, 'ok');
+      render();
+    } catch (err) { toast(err.message, 'err'); b.disabled = false; }
+  };
 }
