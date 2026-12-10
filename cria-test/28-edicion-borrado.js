@@ -395,10 +395,36 @@ function openEditModal(entity, idCol, id) {
         if (ENTIDADES_AFECTAN_DASHBOARD_L.includes(entity)) refr.push('dashboard');
         if (entity === 'compras_insumos' || entity === 'consumos_insumos' || entity === 'traslados_insumos' || entity === 'ajustes_insumos' || entity === 'productos') refr.push('stockProductos');
         if (entity === 'productos' || entity === 'campos' || entity === 'rodeos' || entity === 'compradores') refr.push('catalog');
-        const lote = await apiLote_([{ op: 'update', entity, id, data }], refr.filter((k, i) => refr.indexOf(k) === i));
+        // v352 -- si la respuesta de Google se pierde o viene sin el motivo, se vuelve a
+        // leer el registro: si el cambio quedó, se confirma (antes salía "No se pudo
+        // guardar" y al volver a cargarlo se duplicaba); si no quedó, se avisa claro.
+        const confirmarEdicion352_ = async (detalle) => {
+          console.error('[v352] Edición sin respuesta clara', { entity, id, data, detalle });
+          try {
+            await loadEntity(entity, true);
+            const lista = S.cache[entity] || (entity === 'productos' ? (S.catalogs && S.catalogs.productos) : []) || [];
+            const reg = lista.find(x => String(x[idCol]) === String(id));
+            const igual = (a, b) => String(a == null ? '' : a).trim().toLowerCase() === String(b == null ? '' : b).trim().toLowerCase() || (Number(a) === Number(b) && String(a).trim() !== '' && String(b).trim() !== '');
+            return !!reg && Object.keys(data).every(k => igual(reg[k], data[k]));
+          } catch (e) { return false; }
+        };
+        let lote = null;
+        try {
+          lote = await apiLote_([{ op: 'update', entity, id, data }], refr.filter((k, i) => refr.indexOf(k) === i));
+        } catch (errL) {
+          if (/fetch|network|json|token|unexpected|failed|timeout/i.test(String(errL && errL.message || '')) && await confirmarEdicion352_(String(errL && errL.message))) {
+            toast('Registro actualizado (confirmado)', 'ok'); S.stockProductos = null; S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; closeModal(); render(); return;
+          }
+          if (!/stock|campaña|obligatori|repetido|no se encontr/i.test(String(errL && errL.message || ''))) throw new Error('No se grabó (' + (errL && errL.message || 'sin respuesta de Google') + '). Revisá y probá de nuevo.');
+          throw errL;
+        }
         if (lote) {
           const res0 = lote.resultados && lote.resultados[0];
-          if (!res0 || !res0.ok) throw new Error((res0 && res0.error) || 'No se pudo guardar.');
+          if (!res0 || (!res0.ok && !res0.error)) {
+            if (await confirmarEdicion352_(lote)) { toast('Registro actualizado (confirmado)', 'ok'); S.stockProductos = null; closeModal(); render(); return; }
+            throw new Error('No se grabó: Google no respondió bien. Probá de nuevo en unos segundos.');
+          }
+          if (!res0.ok) throw new Error(res0.error);
           toast('Registro actualizado', 'ok');
           if (entity === 'movimientos') { S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; }
           if (entity === 'precios_internos' || entity === 'destetes' || entity === 'ventas') { S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; }
