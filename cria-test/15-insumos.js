@@ -97,13 +97,14 @@ function buildInsumos() {
   // los precios por mes siguen en "Insumos — Precios del mes".
   const tab351 = S._insTab || 'cargar';
   const tabs351 = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
-    ${[['cargar', '✏️ Cargar'], ['stock', '📦 Stock']].map(([k, l]) => `<button class="btn ${tab351 === k ? 'btn-primary' : 'btn-secondary'}" onclick="S._insTab='${k}';render()">${l}</button>`).join('')}
+    ${[['cargar', '✏️ Cargar'], ['stock', '📦 Stock'], ['recuento', '🧮 Recuento físico']].map(([k, l]) => `<button class="btn ${tab351 === k ? 'btn-primary' : 'btn-secondary'}" onclick="S._insTab='${k}';render()">${l}</button>`).join('')}
     <span style="margin-left:auto;font-size:12px;color:var(--text3);align-self:center">Productos: Configuración › ABM · Precios por mes: <a href="javascript:void(0)" onclick="goto('insumos_precios')">Insumos — Precios del mes</a></span>
   </div>`;
   if (tab351 === 'cargar') {
     h = tabs351 + h + `<div class="panel"><div id="ins-kardex">${insKardex351_(insKardexProd351_(), 'cargar')}</div></div>`;
     return h;
   }
+  if (tab351 === 'recuento') return tabs351 + insRecuento353_(); // v353
   h = tabs351;
   // v301 -- Aviso "sin precio": SOLO los productos cuyos consumos se valorizan
   // en $ 0 (ninguna compra con precio). Ya no lista cada compra en 0 de un
@@ -1469,3 +1470,147 @@ function insObsCorta352_(t) {
   t = String(t || '').replace(/^Fielddata tratamiento:\s*/i, '').replace(/\s+/g, ' ').trim();
   return t.length > 110 ? t.slice(0, 107) + '…' : t;
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+// v353 -- RECUENTO FÍSICO Y CONTROL DE STOCK (Crist, 09/12/2026)
+// 1) se elige categoría y fecha; 2) se baja la planilla para contar (Excel);
+// 3) se tipea lo contado: la app muestra stock del sistema a esa fecha, la
+// diferencia y su valor; 4) "Grabar ajustes" crea todos los Ajustes juntos
+// (fecha del recuento, observación "Recuento físico"). Cada producto muestra
+// su último recuento, para controlar cuánto se desvía.
+// ═══════════════════════════════════════════════════════════════════════
+function insRecuentoFilas353_() {
+  const R = S._rec || (S._rec = { cat: 'Veterinaria', fecha: today(), contado: {} });
+  const prods = ((S.catalogs && S.catalogs.productos) || []).filter(p => (!R.cat || p.categoria === R.cat));
+  const campos = (S.catalogs && S.catalogs.campos) || [];
+  const st = insStockAFecha_(R.fecha);
+  const filas = [];
+  prods.forEach(p => {
+    const pid = String(p.producto_id), activo = p.activo === true || String(p.activo).toUpperCase() === 'TRUE';
+    const r = st[pid] || { total: 0, porCampo: {} };
+    if (esPorCampo_(p.por_campo)) {
+      campos.forEach(c => { const sis = r.porCampo[String(c.campo_id)] || 0; if (activo || Math.abs(sis) > 1e-9) filas.push({ p, key: pid + '|' + c.campo_id, campoId: String(c.campo_id), sis }); });
+    } else if (activo || Math.abs(r.total) > 1e-9) filas.push({ p, key: pid + '|', campoId: '', sis: r.total });
+  });
+  filas.sort((a, b) => String(a.p.nombre).localeCompare(String(b.p.nombre), 'es') || String(a.campoId).localeCompare(String(b.campoId)));
+  // último recuento de cada producto (ajustes con "Recuento físico")
+  const ult = {};
+  (S.cache.ajustes_insumos || []).filter(a => /recuento f[ií]sico/i.test(String(a.observaciones || ''))).forEach(a => {
+    const k = String(a.producto_id) + '|' + (a.campo_id ? String(a.campo_id) : '');
+    if (!ult[k] || String(a.fecha) > String(ult[k].fecha)) ult[k] = a;
+  });
+  filas.forEach(f => {
+    const v = R.contado[f.key];
+    f.contado = v === undefined || v === '' ? null : Number(v);
+    f.dif = f.contado === null ? null : Math.round((f.contado - f.sis) * 10000) / 10000;
+    f.precio = egPrecioVigenteProducto_(f.p.producto_id, R.fecha);
+    f.ult = ult[f.key] || ult[String(f.p.producto_id) + '|'] || null;
+  });
+  return { R, filas };
+}
+window.insRecSet353_ = function (k, v) {
+  const R = S._rec || (S._rec = { cat: 'Veterinaria', fecha: today(), contado: {} });
+  if (k === 'cat' || k === 'fecha') { R[k] = v; render(); return; }
+  R.contado[k] = v;
+  // actualizar solo la fila (sin redibujar toda la pantalla, para no perder el foco)
+  const { filas } = insRecuentoFilas353_();
+  const f = filas.find(x => x.key === k);
+  const el = document.getElementById('rec-dif-' + k.replace(/[^\w]/g, '_'));
+  if (el && f) el.innerHTML = insRecDifHtml353_(f);
+  const tot = document.getElementById('rec-resumen');
+  if (tot) tot.innerHTML = insRecResumen353_(filas);
+};
+function insRecDifHtml353_(f) {
+  if (f.dif === null) return '<span style="color:var(--text3)">—</span>';
+  const u = f.p.unidad || '';
+  if (Math.abs(f.dif) < 1e-9) return '<span style="color:var(--green-text);font-weight:700">✓ coincide</span>';
+  const val = f.precio > 0 ? ' <span style="color:var(--text3);font-weight:400">($ ' + fn(Math.round(Math.abs(f.dif) * f.precio)) + ')</span>' : '';
+  return `<span style="color:${f.dif < 0 ? 'var(--red)' : 'var(--green-text)'};font-weight:700">${f.dif > 0 ? '+' : '−'} ${fn(Math.abs(f.dif), Math.abs(f.dif) % 1 ? 2 : 0)} ${u}</span>${val}`;
+}
+function insRecResumen353_(filas) {
+  const cont = filas.filter(f => f.contado !== null), difs = cont.filter(f => Math.abs(f.dif) > 1e-9);
+  const falt = difs.filter(f => f.dif < 0).reduce((a, f) => a + (-f.dif) * (f.precio || 0), 0);
+  const sobr = difs.filter(f => f.dif > 0).reduce((a, f) => a + f.dif * (f.precio || 0), 0);
+  return `Contados: <b>${cont.length}</b> de ${filas.length} · con diferencia: <b>${difs.length}</b> · faltante valorizado: <b style="color:var(--red)">$ ${fn(Math.round(falt))}</b> · sobrante: <b style="color:var(--green-text)">$ ${fn(Math.round(sobr))}</b>`;
+}
+function insRecuento353_() {
+  if (S.cache.compras_insumos === undefined || S.cache.consumos_insumos === undefined) return '<div class="empty-state"><span class="ico">◌</span><div class="msg">Cargando datos…</div></div>';
+  const { R, filas } = insRecuentoFilas353_();
+  const cats = [...new Set(((S.catalogs && S.catalogs.productos) || []).map(p => p.categoria).filter(Boolean))];
+  let h = `<div class="panel">
+    <div class="panel-title">🧮 Recuento físico</div>
+    <ol style="font-size:13px;color:var(--text2);margin:0 0 10px;padding-left:18px;line-height:1.6">
+      <li>Antes de contar, cargá o importá todos los consumos hasta la fecha del recuento (si no, la diferencia sale mal).</li>
+      <li>Bajá la planilla y contá (cc, frascos, dosis: en la <b>unidad</b> de cada producto).</li>
+      <li>Tipeá lo contado al lado de cada producto. Dejá vacío lo que no contaste: no se toca.</li>
+      <li><b>Grabar ajustes</b> crea un Ajuste por cada diferencia, con la fecha del recuento.</li>
+    </ol>
+    <div class="fgrid">
+      <div class="fg"><label>Categoría</label><select onchange="insRecSet353_('cat', this.value)"><option value="">Todas</option>${cats.map(c => `<option ${R.cat === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+      <div class="fg"><label>Fecha del recuento</label><input type="date" value="${R.fecha}" onchange="insRecSet353_('fecha', this.value)"></div>
+      <div class="fg" style="justify-content:flex-end"><label>&nbsp;</label><button class="btn btn-secondary" onclick="insRecExcel353_()">⬇ Planilla para contar (Excel)</button></div>
+    </div>
+  </div>
+  <div class="panel">
+    <div id="rec-resumen" style="font-size:13px;margin-bottom:10px">${insRecResumen353_(filas)}</div>
+    <div class="tw"><table class="dt"><thead><tr><th>Producto</th><th>Campo</th><th class="tr">Stock según sistema al ${fd(R.fecha)}</th><th style="min-width:130px">Contado</th><th>Diferencia</th><th>Último recuento</th></tr></thead><tbody>`;
+  filas.forEach(f => {
+    const u = f.p.unidad || '', k = f.key, idk = k.replace(/[^\w]/g, '_');
+    const ultTxt = f.ult ? fd(f.ult.fecha) + ' · ' + (Number(f.ult.cantidad) > 0 ? '+' : '−') + ' ' + fn(Math.abs(Number(f.ult.cantidad) || 0)) + ' ' + u : '<span style="color:var(--text3)">nunca</span>';
+    h += `<tr><td><strong>${f.p.nombre}</strong> <span style="font-size:11px;color:var(--text3)">${u}</span></td><td style="font-size:12px">${f.campoId ? campoNombre(f.campoId) : 'común'}</td>
+      <td class="tr">${fn(f.sis, f.sis % 1 ? 2 : 0)} ${u}</td>
+      <td><input type="number" step="any" min="0" value="${f.contado === null ? '' : f.contado}" placeholder="contado" style="width:110px;padding:4px 6px" oninput="insRecSet353_('${k}', this.value)"></td>
+      <td id="rec-dif-${idk}">${insRecDifHtml353_(f)}</td><td style="font-size:12px">${ultTxt}</td></tr>`;
+  });
+  h += `</tbody></table></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">
+      <button class="btn btn-secondary" onclick="if(confirm('¿Borrar todo lo tipeado?')){S._rec.contado={};render()}">Limpiar</button>
+      <button class="btn btn-primary" id="rec-grabar" onclick="insRecGrabar353_()">✓ Grabar ajustes</button>
+    </div>
+  </div>`;
+  return h;
+}
+window.insRecGrabar353_ = async function () {
+  const { R, filas } = insRecuentoFilas353_();
+  const difs = filas.filter(f => f.contado !== null && Math.abs(f.dif) > 1e-9);
+  if (!difs.length) { toast(filas.some(f => f.contado !== null) ? 'Todo lo contado coincide con el sistema: no hay ajustes para grabar.' : 'No tipeaste ningún contado.', 'ok'); return; }
+  const lista = difs.slice(0, 15).map(f => '• ' + f.p.nombre + (f.campoId ? ' (' + campoNombre(f.campoId) + ')' : '') + ': ' + (f.dif > 0 ? '+' : '−') + fn(Math.abs(f.dif), Math.abs(f.dif) % 1 ? 2 : 0) + ' ' + (f.p.unidad || '')).join('\n');
+  if (!confirm('Se van a grabar ' + difs.length + ' ajustes con fecha ' + fd(R.fecha) + ':\n\n' + lista + (difs.length > 15 ? '\n… y ' + (difs.length - 15) + ' más' : '') + '\n\n¿Grabar?')) return;
+  const b = document.getElementById('rec-grabar'); if (b) b.disabled = true;
+  const camp = typeof campanaDeFecha_ === 'function' ? campanaDeFecha_(R.fecha) : null;
+  const ops = difs.map(f => ({ op: 'create', entity: 'ajustes_insumos', data: {
+    fecha: R.fecha, producto_id: f.p.producto_id, cantidad: f.dif, campo_id: f.campoId || '',
+    observaciones: 'Recuento físico ' + fd(R.fecha) + ' (sistema ' + fn(f.sis, f.sis % 1 ? 2 : 0) + ', contado ' + fn(f.contado, f.contado % 1 ? 2 : 0) + ' ' + (f.p.unidad || '') + ')',
+    campana_id: camp ? String(camp.campana_id) : '' } }));
+  try {
+    const lote = await apiLote_(ops, ['ajustes_insumos', 'stockProductos']);
+    let ok = 0, mal = [];
+    if (lote) (lote.resultados || []).forEach((x, i) => { if (x && x.ok) ok++; else mal.push(difs[i].p.nombre + ': ' + ((x && x.error) || 'sin respuesta')); });
+    else { for (let i = 0; i < ops.length; i++) { try { await apiCall('create', { body: { entity: 'ajustes_insumos', data: ops[i].data } }); ok++; } catch (e) { mal.push(difs[i].p.nombre + ': ' + e.message); } } invalidateCache('ajustes_insumos'); await loadEntity('ajustes_insumos', true); S.stockProductos = null; await loadStockProductos(); }
+    if (lote && ok + mal.length < ops.length) { await loadEntity('ajustes_insumos', true); }
+    if (mal.length) toast('Se grabaron ' + ok + ' ajustes. No se grabaron: ' + mal.join(' · ') + '. Fijate en la planilla del producto antes de reintentar.', 'err');
+    else toast('Recuento grabado: ' + ok + ' ajustes al ' + fd(R.fecha) + '.', 'ok');
+    // lo ya ajustado se limpia (ahora el sistema coincide)
+    difs.forEach(f => { delete R.contado[f.key]; });
+    render();
+  } catch (err) { toast(err.message, 'err'); if (b) b.disabled = false; }
+};
+window.insRecExcel353_ = async function () {
+  try {
+    if (!window.XLSX || !window.__xlsxStyleLoaded) {
+      await new Promise((resolve, reject) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js'; sc.onload = () => { window.__xlsxStyleLoaded = true; resolve(); }; sc.onerror = () => reject(new Error('No se pudo cargar la librería de Excel')); document.head.appendChild(sc); });
+    }
+    const X = window.XLSX;
+    const { R, filas } = insRecuentoFilas353_();
+    const aoa = [['Recuento físico de insumos' + (R.cat ? ' — ' + R.cat : '')], ['Fecha del recuento: ' + fd(R.fecha) + '   ·   Contar en la unidad indicada'], [],
+      ['Producto', 'Campo', 'Unidad', 'Contado', 'Observación']];
+    filas.forEach(f => aoa.push([f.p.nombre, f.campoId ? campoNombre(f.campoId) : 'común', f.p.unidad || '', '', '']));
+    const ws = X.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [{ wch: 34 }, { wch: 16 }, { wch: 12 }, { wch: 14 }, { wch: 36 }];
+    const borde = { top: { style: 'thin', color: { rgb: '999999' } }, bottom: { style: 'thin', color: { rgb: '999999' } }, left: { style: 'thin', color: { rgb: '999999' } }, right: { style: 'thin', color: { rgb: '999999' } } };
+    for (let rI = 3; rI < aoa.length; rI++) for (let c = 0; c < 5; c++) { const ref = X.utils.encode_cell({ r: rI, c }); if (!ws[ref]) ws[ref] = { t: 's', v: '' }; ws[ref].s = Object.assign({ border: borde }, rI === 3 ? { font: { bold: true }, fill: { fgColor: { rgb: 'EFEAE0' } } } : {}); }
+    if (ws.A1) ws.A1.s = { font: { bold: true, sz: 14 } };
+    const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Recuento');
+    X.writeFile(wb, 'Recuento_' + (R.cat || 'insumos') + '_' + R.fecha + '.xlsx');
+  } catch (e) { toast(e.message, 'err'); }
+};
