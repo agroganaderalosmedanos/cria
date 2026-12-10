@@ -145,13 +145,17 @@ function buildInsumos() {
   h += `<div class="panel">
     <div class="panel-title" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">Stock de insumos al
       <input type="date" id="in-stock-fecha" value="${S.insStockFecha || today()}" style="font-size:13px;padding:4px 8px;font-weight:400" onchange="S.insStockFecha=this.value; render()">
-      <select id="in-stock-cat" style="font-size:13px;padding:4px 8px;font-weight:400" onchange="S.insStockCat=this.value; render()">
+      <select id="in-stock-cat" style="font-size:13px;padding:4px 8px;font-weight:400" onchange="S.insStockCat=this.value; S.insStockProd=''; render()">
         <option value="">Todas las categorías</option>
         ${[...new Set(productos.map(p => p.categoria).filter(Boolean))].map(c => `<option value="${c}" ${S.insStockCat === c ? 'selected' : ''}>${c}</option>`).join('')}
       </select>
+      <select id="in-stock-prod" style="font-size:13px;padding:4px 8px;font-weight:400;max-width:260px" onchange="S.insStockProd=this.value; S._insStockVer=this.value; render()">
+        <option value="">Todos los productos</option>
+        ${productos.filter(p => (!S.insStockCat || p.categoria === S.insStockCat)).slice().sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es')).map(p => `<option value="${p.producto_id}" ${String(S.insStockProd) === String(p.producto_id) ? 'selected' : ''}>${p.nombre}${p.activo === true || String(p.activo).toUpperCase() === 'TRUE' ? '' : ' (inactivo)'}</option>`).join('')}
+      </select>
       <button class="btn btn-secondary btn-sm" onclick="exportarInsumosExcel_()" style="margin-left:auto">⬇ Excel de todos los movimientos</button>
     </div>
-    <div style="font-size:12px;color:var(--text3);margin-bottom:8px">Tocá <b>Ver movimientos</b> en un producto para ver su planilla de entradas y salidas.</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:8px">Elegí un producto arriba, o tocá <b>Ver movimientos</b> en uno, para ver su planilla de entradas y salidas.</div>
     <div id="in-stock-fecha-tabla">${buildStockInsumosAFecha_(S.insStockFecha || today(), S.insStockCat || '')}</div>
   </div>`;
   return h;
@@ -330,7 +334,7 @@ function buildStockInsumosAFecha_(fecha, categoria) {
   if (S.cache.compras_insumos === undefined || S.cache.consumos_insumos === undefined) {
     return '<div class="empty-state"><span class="ico">◌</span><div class="msg">Cargando datos…</div></div>';
   }
-  const productos = ((S.catalogs && S.catalogs.productos) || []).filter(p => !categoria || p.categoria === categoria);
+  const productos = ((S.catalogs && S.catalogs.productos) || []).filter(p => (!categoria || p.categoria === categoria) && (!S.insStockProd || String(p.producto_id) === String(S.insStockProd))); // v353 -- combo Producto
   const campos = (S.catalogs && S.catalogs.campos) || [];
   const st = insStockAFecha_(fecha);
   // Control: a la fecha de hoy (o después) tiene que dar igual que el stock
@@ -350,7 +354,7 @@ function buildStockInsumosAFecha_(fecha, categoria) {
     }
     if (dif) difieren++;
     return { p, pc, total, porCampo: r.porCampo, dif };
-  }).filter(f => f.total !== 0 || Object.values(f.porCampo).some(v => v !== 0) || String(f.p.activo).toUpperCase() === 'TRUE' || f.p.activo === true);
+  }).filter(f => S.insStockProd || f.total !== 0 || Object.values(f.porCampo).some(v => v !== 0) || String(f.p.activo).toUpperCase() === 'TRUE' || f.p.activo === true);
   if (!filas.length) return '<div class="empty-state"><span class="ico">◌</span><div class="msg">No hay productos para mostrar.</div></div>';
   const n = v => (v ? fn(v) : '—');
   let h = '';
