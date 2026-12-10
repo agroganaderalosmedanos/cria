@@ -82,6 +82,10 @@ function buildInsumos() {
         <input type="checkbox" id="np-por-campo" style="width:auto">
         Se guarda por separado en cada campo (ej: rollos, silo) — si no, queda en un solo pozo de stock común
       </label>
+      <label style="display:flex;align-items:center;gap:7px;font-size:13px;margin-top:4px;cursor:pointer">
+        <input type="checkbox" id="np-produccion" style="width:auto">
+        Producción propia (rollos, maíz, silo, pasturas): se valoriza con Precios del mes, no espera factura
+      </label>
       <button class="btn btn-secondary" id="np-save" style="margin-top:10px">Crear y usar</button>
     </div>
     <button class="btn btn-primary" id="in-save" style="margin-top:6px">Registrar</button>
@@ -122,6 +126,19 @@ function buildInsumos() {
       h += `<div class="panel" style="border-color:var(--gold)"><div class="panel-title">⚠ Productos sin precio <span class="pill pill-gold">${pids.length}</span></div>
         <p style="font-size:12.5px;color:var(--text2);margin:0 0 8px">Se usaron y no tienen ninguna compra con precio: sus consumos suman $ 0 al margen. Cargá el precio en una de sus compras (✎ en el historial) o importá la factura.</p>
         <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7">${pids.sort((x, y) => String((pm[x] || {}).nombre || '').localeCompare(String((pm[y] || {}).nombre || ''), 'es')).map(pid => { const u = usados[pid], pr = pm[pid] || {}; return `<li><strong>${pr.nombre || 'Producto ' + pid}</strong> — ${fn(u.n)} consumo${u.n === 1 ? '' : 's'}, ${fn(u.cant, u.cant % 1 ? 2 : 0)} ${pr.unidad || ''} usados (${fd(u.primero)}${u.ultimo !== u.primero ? ' a ' + fd(u.ultimo) : ''})</li>`; }).join('')}</ul></div>`;
+    }
+  }
+  // v352 -- Compras cargadas con precio y "PENDIENTE" en el N° de factura (falta la factura definitiva)
+  {
+    const pm = {}; productos.forEach(p => { pm[String(p.producto_id)] = p; });
+    const facPend = compras.filter(c => Number(c.cantidad) > 0 && (/pend/i.test(String(c.nro_factura || '')) || /^Factura\s+pend/i.test(String(c.observaciones || ''))))
+      .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+    if (facPend.length) {
+      h += `<div class="panel" style="border-color:var(--gold)"><div class="panel-title">🧾 Compras con factura PENDIENTE <span class="pill pill-gold">${facPend.length}</span></div>
+        <p style="font-size:12.5px;color:var(--text2);margin:0 0 8px">Tienen precio pero falta el N° de factura. Cuando llegue, tocá ✎ y poné el número (y el precio si cambió). <b>No la importes</b> con el importador de facturas: duplicaría el stock.</p>
+        <div class="tw"><table class="dt"><thead><tr><th>Fecha</th><th>Producto</th><th class="tr">Cantidad</th><th class="tr">Precio</th><th>Proveedor</th><th></th></tr></thead><tbody>
+        ${facPend.map(c => { const p = pm[String(c.producto_id)] || {}; return `<tr><td>${fd(c.fecha)}</td><td><strong>${p.nombre || '—'}</strong></td><td class="tr">${fn(Number(c.cantidad) || 0)} ${p.unidad || ''}</td><td class="tr">$ ${fn(Number(c.precio_unitario) || 0, 2)}</td><td>${c.proveedor || '—'}</td><td><div class="row-actions"><button class="icon-btn" data-edit="${c.compra_id}" data-entity="compras_insumos" data-idcol="compra_id" title="Poner el N° de factura">✎</button></div></td></tr>`; }).join('')}
+        </tbody></table></div></div>`;
     }
   }
   h += `<div class="panel">
@@ -810,7 +827,7 @@ function attachInsumosEvents() {
     if (msPct !== '' && (Number(msPct) <= 0 || Number(msPct) > 100)) { toast('La materia seca debe ser un porcentaje entre 0 y 100.', 'err'); return; }
     npSave.disabled = true;
     try {
-      await apiCall('create', { body: { entity: 'productos', data: { nombre, categoria, unidad, activo: true, por_campo: porCampo, materia_seca_pct: msPct } } });
+      await apiCall('create', { body: { entity: 'productos', data: { nombre, categoria, unidad, activo: true, por_campo: porCampo, materia_seca_pct: msPct, produccion_propia: !!(document.getElementById('np-produccion') || {}).checked } } });
       await loadCatalogs();
       const sel = document.getElementById('in-producto');
       if (sel) {
@@ -939,7 +956,7 @@ function attachInsumosEvents() {
         const sp = (S.stockProductos || []).find(x => String(x.producto_id) === String(productoId));
         const pc = prodG && esPorCampo_(prodG.por_campo);
         const disp = sp ? (pc ? Number((sp.stock_por_campo || {})[opGuardar.data.campo_id]) || 0 : Number(sp.stock) || 0) : 0;
-        if (cantidad > disp + 1e-9) {
+        if (cantidad > disp + 1e-9 && !insEsProduccion352_(prodG)) { // producción propia: falta cargar la cosecha/confección, no una factura → lo frena el backend
           const falta = Math.round((cantidad - Math.max(0, disp)) * 10000) / 10000;
           if (!confirm('Stock disponible de ' + (prodG ? prodG.nombre : 'este producto') + (pc ? ' en ' + campoNombre(opGuardar.data.campo_id) : '') + ': ' + fn(disp, disp % 1 ? 2 : 0) + ' ' + uG + '.\n\nFaltan ' + fn(falta, falta % 1 ? 2 : 0) + ' ' + uG + '. ¿Grabar igual el consumo y dejar esos ' + fn(falta, falta % 1 ? 2 : 0) + ' ' + uG + ' como PENDIENTE DE FACTURA?\n\n(Se graba un ingreso sin precio con la fecha del consumo; cuando cargues o importes la factura toma su precio. No se duplica.)')) { save.disabled = false; return; }
           opsPrev.push({ op: 'create', entity: 'compras_insumos', data: { fecha, producto_id: productoId, cantidad: falta, precio_unitario: '', proveedor: '', observaciones: 'Pendiente de factura — FALTA PRECIO (completar con la factura)', campo_id: pc ? opGuardar.data.campo_id : '' } });
@@ -1348,8 +1365,11 @@ function insKardex351_(productoId, donde) {
   const movs = [];
   compras.filter(c => enRango(c.fecha) && !esPrecio(c)).forEach(c => {
     const fac = insFactura351_(c), pu = Number(c.precio_unitario) || 0;
-    movs.push({ fecha: c.fecha, tipo: pu > 0 ? 'Compra' : 'Pendiente de factura', cls: pu > 0 ? 'pill-green' : 'pill-gold', ent: Number(c.cantidad) || 0, sal: 0,
-      det: [fac ? 'Fac. ' + fac : '', c.proveedor || '', porCampo && c.campo_id ? campoNombre(c.campo_id) : '', !(pu > 0) ? 'sin precio: lo completa la factura' : ''].filter(Boolean).join(' · ') || '—',
+    const prod352 = insEsProduccion352_(p);
+    const tipoC = pu > 0 ? 'Compra' : (prod352 ? 'Producción' : 'Pendiente de factura');
+    movs.push({ fecha: c.fecha, tipo: tipoC, cls: tipoC === 'Pendiente de factura' ? 'pill-gold' : 'pill-green', ent: Number(c.cantidad) || 0, sal: 0,
+      det: [fac ? 'Fac. ' + fac : '', c.proveedor || '', porCampo && c.campo_id ? campoNombre(c.campo_id) : '', tipoC === 'Pendiente de factura' ? 'sin precio: lo completa la factura' : (tipoC === 'Producción' ? String(c.observaciones || '').replace(/\s*—?\s*⚠?\s*FALTA PRECIO.*$/i, '') || 'se valoriza con Precios del mes' : ''), !fac && tipoC === 'Compra' ? insObsCorta352_(c.observaciones) : '', pu > 0 ? '$ ' + fn(pu, pu % 1 ? 2 : 0) + ' por ' + (u || 'unidad') : ''].filter(Boolean).join(' · ') || '—',
+      obs: String(c.observaciones || ''),
       pesos: pu > 0 ? pu * (Number(c.cantidad) || 0) : 0, entity: 'compras_insumos', idCol: 'compra_id', id: c.compra_id });
   });
   // Costo por actividad: TODOS los consumos de la campaña (aunque la fecha caiga
@@ -1370,8 +1390,8 @@ function insKardex351_(productoId, donde) {
     if (!enRango(c.fecha)) return;
     const otraCamp = camp && campC && campC !== String(camp.campana_id) ? campNom(campC) : '';
     movs.push({ fecha: c.fecha, tipo: 'Consumo', cls: 'pill-clay', ent: 0, sal: cant,
-      det: [porCampo || !campo ? (c.campo_id ? campoNombre(c.campo_id) : '') : '', c.rodeo_id ? rodeoNombre(c.rodeo_id) : '', String(c.observaciones || '').replace(/\s*\[(iatf|editado)\]/gi, m => /iatf/i.test(m) ? ' · IATF' : ''), otraCamp ? '<span class="pill pill-gold" style="font-size:10px">campaña ' + otraCamp + '</span>' : ''].filter(Boolean).join(' · ') || '—',
-      pesos: costo, sinPrecio: !(precio > 0), entity: 'consumos_insumos', idCol: 'consumo_id', id: c.consumo_id });
+      det: [porCampo || !campo ? (c.campo_id ? campoNombre(c.campo_id) : '') : '', c.rodeo_id ? rodeoNombre(c.rodeo_id) : '', insObsCorta352_(String(c.observaciones || '').replace(/\s*\[(iatf|editado)\]/gi, m => /iatf/i.test(m) ? ' · IATF' : '')), otraCamp ? '<span class="pill pill-gold" style="font-size:10px">campaña ' + otraCamp + '</span>' : ''].filter(Boolean).join(' · ') || '—',
+      obs: String(c.observaciones || ''), pesos: costo, sinPrecio: !(precio > 0), entity: 'consumos_insumos', idCol: 'consumo_id', id: c.consumo_id });
   });
   traslados.filter(t => enRango(t.fecha)).forEach(t => {
     const entra = String(t.campo_destino_id) === String(campo);
@@ -1382,7 +1402,7 @@ function insKardex351_(productoId, donde) {
     const q = Number(a.cantidad) || 0;
     movs.push({ fecha: a.fecha, tipo: 'Ajuste', cls: q >= 0 ? 'pill-green' : 'pill-clay', ent: q > 0 ? q : 0, sal: q < 0 ? -q : 0, det: a.observaciones || '—', pesos: 0, entity: 'ajustes_insumos', idCol: 'ajuste_id', id: a.ajuste_id });
   });
-  const orden = { Compra: 0, 'Pendiente de factura': 0, Ajuste: 1, Traslado: 2, Consumo: 3 };
+  const orden = { Compra: 0, 'Pendiente de factura': 0, 'Producción': 0, Ajuste: 1, Traslado: 2, Consumo: 3 };
   movs.sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || orden[a.tipo] - orden[b.tipo]);
   let saldo = saldoIni, entT = 0, salT = 0, costoCons = 0;
   movs.forEach(m => { saldo += m.ent - m.sal; m.saldo = saldo; entT += m.ent; salT += m.sal; if (m.tipo === 'Consumo') costoCons += m.pesos; });
@@ -1418,12 +1438,13 @@ function insKardex351_(productoId, donde) {
     ${sinPrecio ? `<span style="font-size:12px;color:var(--red);font-weight:600">⚠ ${sinPrecio} consumo(s) sin precio: cuentan $ 0</span>` : ''}
   </div>`;
   if (!movs.length) return h + `<div class="empty-state"><span class="ico">◌</span><div class="msg">No hay movimientos de ${p.nombre} en este período.</div></div>`;
-  h += `<div class="tw"><table class="dt"><thead><tr><th>Fecha</th><th>Movimiento</th><th>Detalle</th><th class="tr">Entrada</th><th class="tr">Salida</th>${soloConsumos ? '' : '<th class="tr">Saldo</th>'}<th class="tr">$</th><th></th></tr></thead><tbody>`;
+  h += `<div class="tw"><table class="dt"><thead><tr><th>Fecha</th><th>Movimiento</th><th class="tr">Entrada</th><th class="tr">Salida</th>${soloConsumos ? '' : '<th class="tr">Saldo</th>'}<th class="tr">$</th><th>Detalle</th><th></th></tr></thead><tbody>`;
   movs.slice().reverse().forEach(m => {
-    h += `<tr><td style="white-space:nowrap">${fd(m.fecha)}</td><td><span class="pill ${m.cls}">${m.tipo}</span></td><td style="font-size:12.5px">${m.det}</td>
-      <td class="tr">${m.ent ? fn(m.ent, m.ent % 1 ? 2 : 0) : '—'}</td><td class="tr">${m.sal ? fn(m.sal, m.sal % 1 ? 2 : 0) : '—'}</td>
-      ${soloConsumos ? '' : `<td class="tr"><strong>${fn(m.saldo, m.saldo % 1 ? 2 : 0)}</strong></td>`}
+    h += `<tr><td style="white-space:nowrap">${fd(m.fecha)}</td><td><span class="pill ${m.cls}" style="white-space:nowrap">${m.tipo}</span></td>
+      <td class="tr" style="white-space:nowrap">${m.ent ? fn(m.ent, m.ent % 1 ? 2 : 0) : '—'}</td><td class="tr" style="white-space:nowrap">${m.sal ? fn(m.sal, m.sal % 1 ? 2 : 0) : '—'}</td>
+      ${soloConsumos ? '' : `<td class="tr" style="white-space:nowrap"><strong>${fn(m.saldo, m.saldo % 1 ? 2 : 0)}</strong></td>`}
       <td class="tr" style="white-space:nowrap">${m.pesos ? '$ ' + fn(Math.round(m.pesos)) : (m.sinPrecio ? '<span style="color:var(--red)">sin precio</span>' : '—')}</td>
+      <td style="font-size:12.5px;white-space:normal;min-width:220px;max-width:480px" title="${String(m.obs || '').replace(/"/g, '&quot;')}">${m.det}</td>
       <td><div class="row-actions"><button class="icon-btn" data-edit="${m.id}" data-entity="${m.entity}" data-idcol="${m.idCol}" title="Corregir">✎</button><button class="icon-btn danger" data-del="${m.id}" data-entity="${m.entity}" data-idcol="${m.idCol}" title="Eliminar">✕</button></div></td></tr>`;
   });
   h += `</tbody></table></div><div style="font-size:11.5px;color:var(--text3);margin-top:6px">Lo más nuevo arriba. El saldo de cada fila es el stock después de ese movimiento.</div>`;
@@ -1433,10 +1454,18 @@ function insKardex351_(productoId, donde) {
 // v352 -- Pendientes de factura de un producto: compras con cantidad y SIN precio
 // (las graba Cargar cuando el consumo supera el stock, y el importador de
 // Fielddata con "⚠ Falta precio"). Las más viejas primero.
+function insEsProduccion352_(p) { return !!p && (p.produccion_propia === true || String(p.produccion_propia).toUpperCase() === 'TRUE'); }
 function insPendientes352_(productoId, campoId) {
   const p = ((S.catalogs && S.catalogs.productos) || []).find(x => String(x.producto_id) === String(productoId));
+  if (insEsProduccion352_(p)) return []; // producción propia (rollos, maíz, silo, pasturas): sus ingresos sin precio no esperan factura
   const pc = p && esPorCampo_(p.por_campo);
   return (S.cache.compras_insumos || []).filter(c => String(c.producto_id) === String(productoId) && Number(c.cantidad) > 0 && !(Number(c.precio_unitario) > 0)
     && (!pc || !campoId || String(c.campo_id) === String(campoId)))
     .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || (Number(a.compra_id) || 0) - (Number(b.compra_id) || 0));
+}
+
+// v352 -- observación acortada para la planilla (la completa queda al pasar el mouse)
+function insObsCorta352_(t) {
+  t = String(t || '').replace(/^Fielddata tratamiento:\s*/i, '').replace(/\s+/g, ' ').trim();
+  return t.length > 110 ? t.slice(0, 107) + '…' : t;
 }

@@ -81,7 +81,7 @@ function fieldInputType_(key, value) {
   if (key === 'campo_id' || key === 'campo_origen_id' || key === 'campo_destino_id') return 'campo';
   if (key === 'producto_id') return 'producto';
   if (key === 'campana_id') return 'campana';
-  if (key === 'activo' || key === 'por_campo') return 'boolean';
+  if (key === 'activo' || key === 'por_campo' || key === 'produccion_propia') return 'boolean';
   if (key === 'tipo' || key === 'tipo_tacto' || key === 'tipo_venta' || key === 'estado') return 'text';
   if (typeof value === 'number' || (!isNaN(value) && value !== '' && value !== null)) return 'number';
   return 'text';
@@ -131,7 +131,9 @@ function openEditModal(entity, idCol, id) {
   if (['ventas','movimientos','consumos_insumos','compras_hacienda','egresos_recria','mortandad','pariciones','abortos','destetes'].includes(entity)) {
     if (!('campana_id' in item)) item.campana_id = '';
   }
-  if (entity === 'ventas' && !('nro_liquidacion' in item)) item.nro_liquidacion = ''; // v349 -- que se vea aunque esté vacío
+  if (entity === 'ventas' && !('nro_liquidacion' in item)) item.nro_liquidacion = '';
+  if (entity === 'productos' && !('produccion_propia' in item)) item.produccion_propia = ''; // v352 -- tilde Producción propia
+  if (entity === 'compras_insumos' && !('nro_factura' in item)) item.nro_factura = ''; // v352 // v349 -- que se vea aunque esté vacío
   if (entity === 'pariciones' && (!('mellizos' in item) || item.mellizos === '' || isNaN(Number(item.mellizos)))) item.mellizos = 0;
   if (entity === 'mortandad') { if (!('causa' in item)) item.causa = ''; if (!('ya_habia_parido' in item)) item.ya_habia_parido = ''; }
   const ocultarCampanaTexto = ['ventas','movimientos','consumos_insumos','compras_hacienda','egresos_recria'].includes(entity);
@@ -148,7 +150,7 @@ function openEditModal(entity, idCol, id) {
     cantidad: 'Cantidad', observaciones: 'Observación', observacion: 'Observación', precio_cabeza: '💲 Precio por cabeza ($)',
     precio_kg: '💲 Precio por kg ($)', peso_prom_kg: '⚖️ Peso prom. de ingreso (kg)',
     cant_animales: 'Cantidad animales', comprador: 'Comprador', peso_campo_kg: 'Kg campo',
-    precio_pactado: '$/kg pactado', nro_liquidacion: 'N° de liquidación', precio_proporcional_kg: '$/kg carne pactado', kg_vivos_frigorifico: 'Kg vivos frigorífico', precio_liq: '$/kg liquidado (vivo)', importe_liq: 'Importe liquidado total $', bonif_total: 'Bonif. calidad total $', bonif_kg: 'Bonif. $/kg', bonif_base: 'Bonif. sobre', nro_ajuste: 'N° de ajuste (bonif.)', campana: 'Campaña', campana_id: 'Campaña', estado: 'Estado',
+    precio_pactado: '$/kg pactado', nro_liquidacion: 'N° de liquidación', precio_proporcional_kg: '$/kg carne pactado', kg_vivos_frigorifico: 'Kg vivos frigorífico', precio_liq: '$/kg liquidado (vivo)', importe_liq: 'Importe liquidado total $', bonif_total: 'Bonif. calidad total $', bonif_kg: 'Bonif. $/kg', bonif_base: 'Bonif. sobre', nro_ajuste: 'N° de ajuste (bonif.)', produccion_propia: 'Producción propia (se valoriza con Precios del mes)', nro_factura: 'N° de factura', campana: 'Campaña', campana_id: 'Campaña', estado: 'Estado',
     materia_seca_pct: 'Materia seca (%) — opcional, para conversión alimenticia', por_campo: 'Por campo', activo: 'Activo',
     superficie_ha: 'Hectáreas — opcional, para Margen Bruto/ha', nombre: 'Nombre', mellizos: 'Vacas con mellizos',
     precio_unitario: '💲 Precio unitario ($)', proveedor: 'Proveedor', producto_id: 'Producto',

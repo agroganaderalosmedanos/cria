@@ -1207,7 +1207,7 @@ function buildABMProductos351_() {
     });
   let h = `<div class="panel">
     <div class="panel-title">Nuevo producto</div>
-    <div style="font-size:12px;color:var(--text3);margin-bottom:8px">Se crea una vez y se usa en Insumos, en los importadores y en las facturas. También se puede crear desde Insumos › Cargar (+ Nuevo producto).</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:8px">Para marcar uno que ya existe como <b>producción propia</b> (rollos, maíz, silo, pasturas), tocá ✎ en la lista de abajo. Se crea una vez y se usa en Insumos, en los importadores y en las facturas. También se puede crear desde Insumos › Cargar (+ Nuevo producto).</div>
     <div class="fgrid">
       <div class="fg"><label>Nombre</label><input type="text" id="abm-np-nombre" placeholder="Ej: Núcleo proteico"></div>
       <div class="fg"><label>Categoría</label><select id="abm-np-categoria"><option value="Alimentación">Alimentación</option><option value="Veterinaria">Veterinaria</option></select></div>
@@ -1215,6 +1215,7 @@ function buildABMProductos351_() {
       <div class="fg"><label>Materia seca (%) <span class="opt">— opcional, alimentos en kg</span></label><input type="number" id="abm-np-ms" min="0" max="100" step="0.1" placeholder="Ej: 88"></div>
     </div>
     <label style="display:flex;align-items:center;gap:7px;font-size:13px;margin-top:6px;cursor:pointer"><input type="checkbox" id="abm-np-por-campo" style="width:auto"> Se guarda por separado en cada campo (ej: rollos, silo); si no, un solo stock común</label>
+    <label style="display:flex;align-items:center;gap:7px;font-size:13px;margin-top:4px;cursor:pointer"><input type="checkbox" id="abm-np-produccion" style="width:auto"> Producción propia (rollos, maíz, silo, pasturas): se valoriza con Precios del mes, no espera factura</label>
     <button class="btn btn-primary" id="abm-np-save" style="margin-top:10px">➕ Crear producto</button>
   </div>
   <div class="panel"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px">
@@ -1227,6 +1228,7 @@ function buildABMProductos351_() {
     { key: 'unidad', label: 'Unidad' },
     { key: 'materia_seca_pct', label: 'MS %', render: v => (v !== '' && v != null && Number(v) > 0) ? fn(Number(v), 0) + ' %' : '—' },
     { key: 'por_campo', label: 'Stock', render: v => esPorCampo_(v) ? '<span class="pill pill-gold">Por campo</span>' : '<span class="pill pill-green">Común</span>' },
+    { key: 'produccion_propia', label: 'Origen', render: v => (v === true || String(v).toUpperCase() === 'TRUE') ? '<span class="pill pill-blue">Producción propia</span>' : '<span style="color:var(--text3)">Se compra</span>' },
     { key: '_stock', label: 'Stock actual', render: v => `<span style="font-weight:600">${v}</span>` },
     { key: 'activo', label: 'Activo', render: v => String(v).toUpperCase() === 'TRUE' || v === true ? 'Sí' : '<span style="color:var(--text3)">No</span>' },
   ], 'productos', 'producto_id');
@@ -1244,7 +1246,7 @@ function attachABMProductos351_() {
     if ((S.cache.productos || []).some(p => String(p.nombre).trim().toLowerCase() === nombre.toLowerCase()) && !confirm('Ya hay un producto llamado "' + nombre + '". ¿Crear otro igual?')) return;
     b.disabled = true;
     try {
-      await apiCall('create', { body: { entity: 'productos', data: { nombre, categoria: g('abm-np-categoria').value, unidad, activo: true, por_campo: g('abm-np-por-campo').checked, materia_seca_pct: ms } } });
+      await apiCall('create', { body: { entity: 'productos', data: { nombre, categoria: g('abm-np-categoria').value, unidad, activo: true, por_campo: g('abm-np-por-campo').checked, materia_seca_pct: ms, produccion_propia: g('abm-np-produccion').checked } } });
       await Promise.all([loadCatalogs(), loadEntity('productos', true)]);
       toast('Producto creado: ' + nombre, 'ok');
       render();
