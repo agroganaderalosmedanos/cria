@@ -81,7 +81,7 @@ function fieldInputType_(key, value) {
   if (key === 'campo_id' || key === 'campo_origen_id' || key === 'campo_destino_id') return 'campo';
   if (key === 'producto_id') return 'producto';
   if (key === 'campana_id') return 'campana';
-  if (key === 'activo' || key === 'por_campo') return 'boolean';
+  if (key === 'activo' || key === 'por_campo' || key === 'produccion_propia') return 'boolean';
   if (key === 'tipo' || key === 'tipo_tacto' || key === 'tipo_venta' || key === 'estado') return 'text';
   if (typeof value === 'number' || (!isNaN(value) && value !== '' && value !== null)) return 'number';
   return 'text';
@@ -131,7 +131,9 @@ function openEditModal(entity, idCol, id) {
   if (['ventas','movimientos','consumos_insumos','compras_hacienda','egresos_recria','mortandad','pariciones','abortos','destetes'].includes(entity)) {
     if (!('campana_id' in item)) item.campana_id = '';
   }
-  if (entity === 'ventas' && !('nro_liquidacion' in item)) item.nro_liquidacion = ''; // v349 -- que se vea aunque esté vacío
+  if (entity === 'ventas' && !('nro_liquidacion' in item)) item.nro_liquidacion = '';
+  if (entity === 'productos' && !('produccion_propia' in item)) item.produccion_propia = ''; // v352 -- tilde Producción propia
+  if (entity === 'compras_insumos' && !('nro_factura' in item)) item.nro_factura = ''; // v352 // v349 -- que se vea aunque esté vacío
   if (entity === 'pariciones' && (!('mellizos' in item) || item.mellizos === '' || isNaN(Number(item.mellizos)))) item.mellizos = 0;
   if (entity === 'mortandad') { if (!('causa' in item)) item.causa = ''; if (!('ya_habia_parido' in item)) item.ya_habia_parido = ''; }
   const ocultarCampanaTexto = ['ventas','movimientos','consumos_insumos','compras_hacienda','egresos_recria'].includes(entity);
@@ -148,7 +150,7 @@ function openEditModal(entity, idCol, id) {
     cantidad: 'Cantidad', observaciones: 'Observación', observacion: 'Observación', precio_cabeza: '💲 Precio por cabeza ($)',
     precio_kg: '💲 Precio por kg ($)', peso_prom_kg: '⚖️ Peso prom. de ingreso (kg)',
     cant_animales: 'Cantidad animales', comprador: 'Comprador', peso_campo_kg: 'Kg campo',
-    precio_pactado: '$/kg pactado', nro_liquidacion: 'N° de liquidación', precio_proporcional_kg: '$/kg carne pactado', kg_vivos_frigorifico: 'Kg vivos frigorífico', precio_liq: '$/kg liquidado (vivo)', importe_liq: 'Importe liquidado total $', bonif_total: 'Bonif. calidad total $', bonif_kg: 'Bonif. $/kg', bonif_base: 'Bonif. sobre', nro_ajuste: 'N° de ajuste (bonif.)', campana: 'Campaña', campana_id: 'Campaña', estado: 'Estado',
+    precio_pactado: '$/kg pactado', nro_liquidacion: 'N° de liquidación', precio_proporcional_kg: '$/kg carne pactado', kg_vivos_frigorifico: 'Kg vivos frigorífico', precio_liq: '$/kg liquidado (vivo)', importe_liq: 'Importe liquidado total $', bonif_total: 'Bonif. calidad total $', bonif_kg: 'Bonif. $/kg', bonif_base: 'Bonif. sobre', nro_ajuste: 'N° de ajuste (bonif.)', produccion_propia: 'Producción propia (se valoriza con Precios del mes)', nro_factura: 'N° de factura', campana: 'Campaña', campana_id: 'Campaña', estado: 'Estado',
     materia_seca_pct: 'Materia seca (%) — opcional, para conversión alimenticia', por_campo: 'Por campo', activo: 'Activo',
     superficie_ha: 'Hectáreas — opcional, para Margen Bruto/ha', nombre: 'Nombre', mellizos: 'Vacas con mellizos',
     precio_unitario: '💲 Precio unitario ($)', proveedor: 'Proveedor', producto_id: 'Producto',
@@ -373,6 +375,12 @@ function openEditModal(entity, idCol, id) {
       const valorViejo = item[k] === undefined || item[k] === null ? '' : item[k];
       if (String(valorNuevo) === String(valorViejo)) delete data[k];
     });
+    // v350 -- Un insumo corregido a mano queda marcado "[editado]": el importador
+    // de Fielddata nunca le propone cambios (no pisa las correcciones de la app).
+    if (['consumos_insumos', 'compras_insumos', 'traslados_insumos'].includes(entity) && Object.keys(data).length && ('observaciones' in item)) {
+      const obsBase = String(data.observaciones !== undefined ? data.observaciones : (item.observaciones || ''));
+      if (!/\[editado\]/.test(obsBase)) data.observaciones = (obsBase ? obsBase + ' ' : '') + '[editado]';
+    }
     const saveBtn = document.getElementById('edit-modal-save');
     saveBtn.disabled = true;
     try {
@@ -387,10 +395,36 @@ function openEditModal(entity, idCol, id) {
         if (ENTIDADES_AFECTAN_DASHBOARD_L.includes(entity)) refr.push('dashboard');
         if (entity === 'compras_insumos' || entity === 'consumos_insumos' || entity === 'traslados_insumos' || entity === 'ajustes_insumos' || entity === 'productos') refr.push('stockProductos');
         if (entity === 'productos' || entity === 'campos' || entity === 'rodeos' || entity === 'compradores') refr.push('catalog');
-        const lote = await apiLote_([{ op: 'update', entity, id, data }], refr.filter((k, i) => refr.indexOf(k) === i));
+        // v352 -- si la respuesta de Google se pierde o viene sin el motivo, se vuelve a
+        // leer el registro: si el cambio quedó, se confirma (antes salía "No se pudo
+        // guardar" y al volver a cargarlo se duplicaba); si no quedó, se avisa claro.
+        const confirmarEdicion352_ = async (detalle) => {
+          console.error('[v352] Edición sin respuesta clara', { entity, id, data, detalle });
+          try {
+            await loadEntity(entity, true);
+            const lista = S.cache[entity] || (entity === 'productos' ? (S.catalogs && S.catalogs.productos) : []) || [];
+            const reg = lista.find(x => String(x[idCol]) === String(id));
+            const igual = (a, b) => String(a == null ? '' : a).trim().toLowerCase() === String(b == null ? '' : b).trim().toLowerCase() || (Number(a) === Number(b) && String(a).trim() !== '' && String(b).trim() !== '');
+            return !!reg && Object.keys(data).every(k => igual(reg[k], data[k]));
+          } catch (e) { return false; }
+        };
+        let lote = null;
+        try {
+          lote = await apiLote_([{ op: 'update', entity, id, data }], refr.filter((k, i) => refr.indexOf(k) === i));
+        } catch (errL) {
+          if (/fetch|network|json|token|unexpected|failed|timeout/i.test(String(errL && errL.message || '')) && await confirmarEdicion352_(String(errL && errL.message))) {
+            toast('Registro actualizado (confirmado)', 'ok'); S.stockProductos = null; S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; closeModal(); render(); return;
+          }
+          if (!/stock|campaña|obligatori|repetido|no se encontr/i.test(String(errL && errL.message || ''))) throw new Error('No se grabó (' + (errL && errL.message || 'sin respuesta de Google') + '). Revisá y probá de nuevo.');
+          throw errL;
+        }
         if (lote) {
           const res0 = lote.resultados && lote.resultados[0];
-          if (!res0 || !res0.ok) throw new Error((res0 && res0.error) || 'No se pudo guardar.');
+          if (!res0 || (!res0.ok && !res0.error)) {
+            if (await confirmarEdicion352_(lote)) { toast('Registro actualizado (confirmado)', 'ok'); S.stockProductos = null; closeModal(); render(); return; }
+            throw new Error('No se grabó: Google no respondió bien. Probá de nuevo en unos segundos.');
+          }
+          if (!res0.ok) throw new Error(res0.error);
           toast('Registro actualizado', 'ok');
           if (entity === 'movimientos') { S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; }
           if (entity === 'precios_internos' || entity === 'destetes' || entity === 'ventas') { S.margenBruto = null; S._resultCria = null; S._resultRecria = null; S._resultEng = null; }

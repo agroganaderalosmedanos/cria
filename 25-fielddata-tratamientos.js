@@ -373,6 +373,7 @@ function fdAnalizarTrat_() {
       + (it.reparto.length > 1 ? ', repartido: ' + it.reparto.map(p => fdRodeoNombre_(p.rodeo_id) + ' ' + fn(p.cantidad, 1)).join(' · ') : ' en ' + fdRodeoNombre_(it.reparto[0].rodeo_id)) + '.'
       + (it.reparto.some(p => p.hecho) ? ' (Parte ya grabada antes: se graba solo lo que falta.)' : '');
   }
+  items.filter(it => it.clase === 'trat' && it.estado === 'nuevo').forEach(it => fdMarcarFechaVieja_(it, 'tratamientos')); // v350
   const prevSel = st.sel || {};
   st.sel = {};
   items.forEach(it => {

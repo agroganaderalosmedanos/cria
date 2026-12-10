@@ -249,6 +249,13 @@ async function goto(page) {
     // Siempre refrescar catálogo al entrar a Insumos para que por_campo esté actualizado
     try { await loadCatalogs(); } catch (err) { /* silencioso */ }
   }
+  if (page === 'insumos') { // v351 -- la planilla de cada producto usa traslados, ajustes y campañas
+    for (const e of ['traslados_insumos', 'ajustes_insumos', 'campanas']) { if (!S.cache[e]) { try { await loadEntity(e); } catch (err) { S.cache[e] = S.cache[e] || []; } } }
+  }
+  if (page === 'abm' && S.abmTab === 'productos') { // v351 -- Productos pasó a Configuración
+    if (!S.cache.productos) { try { await loadEntity('productos'); } catch (err) { /* silencioso */ } }
+    if (!S.stockProductos) { try { await loadStockProductos(); } catch (err) { /* silencioso */ } }
+  }
   if (page === 'insumos' && !S.stockProductos) {
     try { await loadStockProductos(); } catch (err) { toast(err.message, 'err'); }
   }
