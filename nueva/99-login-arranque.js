@@ -46,6 +46,16 @@ async function ganArrancar_() {
   try { await init(); await S._precarga; } finally { t.remove(); }
 }
 
+// Celular: el menú de cada sección queda en una fila que se corre con el dedo (celular.css)
+function ganCelular_() {
+  const cuenta = new Map();
+  document.querySelectorAll('.content button').forEach(b => { if (/goto\(|S\.page|S\.\w*[tT]ab\s*=/.test(b.getAttribute('onclick') || '')) cuenta.set(b.parentElement, (cuenta.get(b.parentElement) || 0) + 1); });
+  cuenta.forEach((n, c) => { if (n >= 3) c.classList.add('gan-sub'); });
+  document.querySelectorAll('.content table').forEach(t => { const p = t.parentElement; if (!t.closest('.tw,.gan-tabla,[style*="overflow-x"],[style*="overflow:auto"]')) { const d = document.createElement('div'); d.className = 'gan-tabla'; p.insertBefore(d, t); d.appendChild(t); } });
+  if (innerWidth > 860) return;
+  document.querySelectorAll('.gan-sub').forEach(c => { const a = [...c.children].find(b => { const m = getComputedStyle(b).backgroundColor.match(/\d+/g) || []; return m.length === 3 && +m[0] < 90; }); if (a) c.scrollLeft = a.offsetLeft - (innerWidth - a.offsetWidth) / 2; });
+}
+
 // ============ DATOS Y RESPALDO ============
 function ganConfigHtml_() {
   const e = GAN.estado() || {}, f = x => x ? new Date(x).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }) : '';

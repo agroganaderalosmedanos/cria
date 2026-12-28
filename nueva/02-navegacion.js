@@ -444,10 +444,11 @@ function buildShell() {
         ${S.syncStatus === 'bad' ? 'Sin conexión' : 'Conectado'}
       </div>
     </div>
+    <div id="gan-fondo" onclick="S.sidebarOpen=false;render()"></div>
     <div class="main">
       <div class="topbar">
         <div style="display:flex;align-items:center;gap:10px">
-          <button class="mobile-menu-btn" id="btn-menu">☰</button>
+          <button class="mobile-menu-btn" id="btn-menu" aria-label="Abrir el menú">☰</button>
           <div>
             ${S.page !== 'home' && pageTitle(S.page) ? `<h1>${pageTitle(S.page)}</h1>` : ''}
             ${S.page !== 'home' ? `<div class="topbar-sub">${pageSubtitle(S.page)}</div>` : ''}
@@ -466,7 +467,7 @@ function pageTitle(p) {
     abortos: 'Abortos', pariciones: 'Pariciones', mortandad: 'Mortandad',
     home: '', recria_dashboard: 'Dashboard Recría', recria_dashboard_costos: 'Dashboard Recría', campanas: 'Campañas', cesiones_cria: 'Cesiones — Cría a Recría', cesiones_recria: 'Cesiones — Recría a Terminación', destetes: 'Destetes', movimientos: 'Movimientos de Hacienda', ventas: 'Ventas de Hacienda', stock_hacienda: 'Stock de Hacienda', compras_hacienda: 'Compras de Hacienda', insumos: 'Insumos', margenbruto: 'Margen Bruto Ganadero', config: 'Configuración', abm: 'ABM — Catálogos', precios_valorizacion: 'Hacienda — Precios del mes', cotizacion: 'Cotización U$S', sueldos: 'Sueldos', pesadas: 'Pesadas', engorde: 'Resultado Económico Terminación', engorde_costos: 'Resultado Económico Terminación', engorde_comparacion: 'Resultado Económico Terminación', engorde_proyeccion: 'Resultado Económico Terminación', engorde_cierre: 'Resultado Económico Terminación', engorde_historial: 'Resultado Económico Terminación', engorde_pesadas: 'Pesadas — Engorde', importar_fielddata: 'Importar Fielddata', importar_facturas: 'Importar facturas veterinaria', insumos_precios: 'Insumos — Precios del mes', superficie_actividad: 'Hectáreas por actividad y EV',
   };
-  return titles[p] || p;
+  return titles[p] !== undefined ? titles[p] : ({ curva_nacimientos: 'Curva de Nacimientos', mortandad_analisis: 'Análisis de Mortandad', ia: 'Análisis IA' }[p] || p);
 }
 function pageSubtitle(p) {
   const subs = {
@@ -558,6 +559,7 @@ function attachShellEvents() {
   const menuBtn = document.getElementById('btn-menu');
   if (menuBtn) menuBtn.onclick = () => { S.sidebarOpen = !S.sidebarOpen; render(); };
   attachPageEvents(S.page);
+  try { ganCelular_(); } catch (e) {}
 }
 
 function attachPageEvents(page) {
