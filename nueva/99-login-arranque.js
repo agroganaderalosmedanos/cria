@@ -37,8 +37,13 @@ async function ganArrancar_() {
   window.__lmSession = await GAN.abrir();
   const o = document.getElementById('gan-entrar'); if (o) o.remove();
   window.S = S; window.goto = goto; window.render = render;
-  if (!GAN.estado().copiada_el) S.page = 'config';
-  await init();
+  let recien = null; try { recien = window.__ganRes = sessionStorage.getItem('gan_res'); sessionStorage.removeItem('gan_res'); } catch (e) {}
+  if (!GAN.estado().copiada_el || recien) S.page = 'config';
+  // no se muestra ningún número hasta tener todos los datos: si no, los totales salen incompletos
+  const t = document.createElement('div'); t.id = 'gan-tapa'; t.setAttribute('role', 'status');
+  t.style.cssText = 'position:fixed;inset:0;background:#f8f7f3;display:flex;align-items:center;justify-content:center;z-index:9998;font:600 17px Segoe UI,Calibri,sans-serif;color:#3a5020';
+  t.textContent = 'Trayendo los datos…'; document.body.appendChild(t);
+  try { await init(); await S._precarga; } finally { t.remove(); }
 }
 
 // ============ DATOS Y RESPALDO ============
@@ -69,19 +74,20 @@ function ganConfigEventos_() {
         const r = await GAN.copiarPlanilla(arch.files[0], t => { res.textContent = t; });
         if (r.errores) { res.innerHTML = '<b>No se copió nada.</b> Hay que corregir esto en la planilla:<ul>' + r.errores.slice(0, 30).map(x => '<li>' + seguro(x) + '</li>').join('') + '</ul>'; return; }
         const mal = r.tabla.filter(x => x.mal), tot = r.tabla.reduce((s, x) => s + x.base, 0);
-        S.cache = {}; S.margenBruto = null; S._resultCria = S._resultRecria = S._resultEng = null; S.indicesData = null; S.stock = null; S.stockProductos = null;
-        try { localStorage.removeItem(CAT_LOCAL_KEY_); } catch (e) {}
-        await loadCatalogs(); await loadDashboard().catch(() => {}); await loadStock().catch(() => {});
+        S.stock = await apiCall('stock');
         const cab = (S.stock || []).reduce((s, x) => s + (Number(x.stock) || 0), 0);
         const html = `<div style="font-weight:700;font-size:15px;color:${mal.length ? 'var(--red)' : 'var(--green)'}">${mal.length ? 'Hay diferencias: avisame antes de seguir.' : 'Copia exacta: ' + tot.toLocaleString('es-AR') + ' renglones, todos iguales.'}</div>
           <div>Stock de hacienda: <b>${cab.toLocaleString('es-AR')}</b> cabezas.</div>
           ${r.avisos.length ? '<details style="margin-top:8px"><summary>' + r.avisos.length + ' datos corregidos al copiar</summary><ul>' + r.avisos.map(x => '<li>' + seguro(x) + '</li>').join('') + '</ul></details>' : ''}
           <details style="margin-top:8px"><summary>Ver hoja por hoja</summary><div style="overflow-x:auto"><table><thead><tr><th style="text-align:left">Hoja</th><th>Planilla</th><th>Base nueva</th><th>Distintos</th></tr></thead><tbody>${r.tabla.map(x => `<tr><td>${seguro(x.hoja)}</td><td style="text-align:right">${x.planilla}</td><td style="text-align:right">${x.base}</td><td style="text-align:right">${x.mal}</td></tr>`).join('')}</tbody></table></div></details>`;
-        render(); const n = g('gan-res'); if (n) n.innerHTML = html;
+        // se vuelve a abrir la app para que todas las pantallas usen los datos recién copiados
+        try { sessionStorage.setItem('gan_res', html); } catch (e) {}
+        location.reload();
       } catch (e) { res.textContent = 'No se pudo copiar: ' + e.message; }
       finally { if (b.isConnected) { b.disabled = arch.disabled = false; } }
     };
   }
+  if (res && window.__ganRes) res.innerHTML = window.__ganRes; // el resultado de la última copia
   if (g('gan-bajar')) g('gan-bajar').onclick = async () => { const b = g('gan-bajar'); b.disabled = true; try { await GAN.bajarCopia(); render(); } catch (e) { toast(e.message, 'err'); b.disabled = false; } };
   if (g('gan-usar')) g('gan-usar').onclick = async () => {
     const b = g('gan-usar');
